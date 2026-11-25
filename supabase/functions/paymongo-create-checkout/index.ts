@@ -204,9 +204,14 @@ serve(async (req) => {
         },
       })
 
+      // PayMongo has returned the QR URL under both `code` and `qr_code`
+      // objects across API versions. Keep the response normalized for the app.
+      const nextAction = attachRes?.data?.attributes?.next_action ?? {}
+      const qrPayload = nextAction?.code ?? nextAction?.qr_code ?? nextAction
       qrImageUrl =
-        attachRes?.data?.attributes?.next_action?.code?.image_url ??
-        attachRes?.data?.attributes?.next_action?.code?.url ??
+        (typeof qrPayload === 'string' ? qrPayload : null) ??
+        qrPayload?.image_url ??
+        qrPayload?.url ??
         null
 
       if (!qrImageUrl) throw new Error('Failed to generate QRPh code.')

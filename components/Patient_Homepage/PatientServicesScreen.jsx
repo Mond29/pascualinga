@@ -402,6 +402,7 @@ export default function PatientServicesScreen() {
   const [paymentReference, setPaymentReference] = useState('');
   const [paymongoCheckoutUrl, setPaymongoCheckoutUrl] = useState('');
   const [paymongoQrImageUrl, setPaymongoQrImageUrl] = useState('');
+  const [paymongoQrImageFailed, setPaymongoQrImageFailed] = useState(false);
   const [checkingPayment, setCheckingPayment] = useState(false);
   const [checkingPaymentNow, setCheckingPaymentNow] = useState(false);
   const [paymentStatusText, setPaymentStatusText] = useState('');
@@ -3721,6 +3722,7 @@ export default function PatientServicesScreen() {
 
       // Reset payment approved UI + guards for a fresh flow.
       setPaymentApprovedVisible(false);
+      setPaymongoQrImageFailed(false);
       paymentFinalizeInFlightRef.current = false;
       autoFinalizePaymentRef.current = false;
       afterPaymentForceApprovedRef.current = false;
@@ -3731,6 +3733,7 @@ export default function PatientServicesScreen() {
       }
       if (paymongoQrImageUrl && !paymentReference) {
         setPaymongoQrImageUrl('');
+        setPaymongoQrImageFailed(false);
       }
       if (paymongoCheckoutUrl) setPaymongoCheckoutUrl('');
 
@@ -3798,20 +3801,24 @@ export default function PatientServicesScreen() {
       }
       setPaymentReference(data.reference || reference);
       setPaymentConfirmed(false);
-      const hasQr = !!data?.qr_image_url;
-      const hasCheckout = !!data?.checkout_url;
+      const qrImageUrl = typeof data?.qr_image_url === 'string' ? data.qr_image_url.trim() : '';
+      const checkoutUrl = typeof data?.checkout_url === 'string' ? data.checkout_url.trim() : '';
+      const hasQr = /^https?:\/\//i.test(qrImageUrl) || /^data:image\//i.test(qrImageUrl);
+      const hasCheckout = /^https?:\/\//i.test(checkoutUrl);
       if (hasQr) {
-        setPaymongoQrImageUrl(data.qr_image_url);
+        setPaymongoQrImageUrl(qrImageUrl);
+        setPaymongoQrImageFailed(false);
         // Keep checkout_url as fallback browser-based payment method, even if QR is available.
-        if (hasCheckout) setPaymongoCheckoutUrl(data.checkout_url);
+        if (hasCheckout) setPaymongoCheckoutUrl(checkoutUrl);
         setPaymentStatusText('');
         return;
       }
       if (!hasCheckout) throw new Error('Missing PayMongo checkout URL.');
       setPaymongoQrImageUrl('');
-      setPaymongoCheckoutUrl(data.checkout_url);
+      setPaymongoQrImageFailed(false);
+      setPaymongoCheckoutUrl(checkoutUrl);
       setPaymentStatusText('');
-      await Linking.openURL(data.checkout_url);
+      await Linking.openURL(checkoutUrl);
     } catch (e) {
       const msg = `${e?.message || e}`.toLowerCase();
       if (msg.includes('invalid api key') || msg.includes('edge function returned a non-2xx status code')) {
@@ -6443,15 +6450,28 @@ export default function PatientServicesScreen() {
               </View>
             ) : (
               <>
-                {!!paymongoQrImageUrl && (
+                {checkingPayment && !paymongoQrImageUrl ? (
+                  <View style={{ marginTop: 28, alignItems: 'center', minHeight: 240, justifyContent: 'center' }}>
+                    <ActivityIndicator size="large" color="#DA7705" />
+                    <Text style={{ marginTop: 12, color: '#64748b', fontWeight: '700' }}>Generating QRPh code…</Text>
+                  </View>
+                ) : !!paymongoQrImageUrl && !paymongoQrImageFailed ? (
                   <View style={{ marginTop: 12, alignItems: 'center' }}>
                     <Image
                       source={{ uri: paymongoQrImageUrl }}
+                      onError={() => setPaymongoQrImageFailed(true)}
                       style={{ width: 240, height: 240, backgroundColor: '#fff', borderRadius: 12 }}
                       resizeMode="contain"
+                      accessibilityLabel="QRPh payment code"
                     />
                   </View>
-                )}
+                ) : paymongoQrImageUrl ? (
+                  <View style={{ marginTop: 24, minHeight: 180, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 }}>
+                    <Text style={{ color: '#475569', textAlign: 'center', fontWeight: '700' }}>
+                      The QR image could not be displayed on this device. Use checkout to continue securely.
+                    </Text>
+                  </View>
+                ) : null}
 
                 <View style={styles.paymentActions}>
                   <TouchableOpacity

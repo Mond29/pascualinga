@@ -26,11 +26,12 @@
         "WAKE_LOCK"
       ]
     },
-    "web": {
-    },
+    "web": {},
     "plugins": [
       "expo-font",
-      "@react-native-community/datetimepicker"
+      "@react-native-community/datetimepicker",
+      "expo-sharing",
+      "expo-status-bar"
     ],
     "extra": {
       "eas": {
