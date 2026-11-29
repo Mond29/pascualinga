@@ -1153,7 +1153,7 @@ export default function PatientServicesScreen() {
 
   const getApiBaseUrl = useCallback(() => {
     const fromEnv = `${process.env.EXPO_PUBLIC_API_BASE_URL || ''}`.trim();
-    return 'https://api.pascualinga.com';
+    return fromEnv ? fromEnv.replace(/\/+$/, '') : 'https://api.pascualinga.com';
   }, []);
 
   const getDailyEdgeFnUrl = useCallback(() => {
