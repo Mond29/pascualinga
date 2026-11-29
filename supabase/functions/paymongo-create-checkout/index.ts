@@ -98,6 +98,9 @@ serve(async (req) => {
     const requestedDate = `${body?.requested_date ?? ''}`.trim()
     const requestedTime = `${body?.requested_time ?? ''}`.trim()
     const consultMode = `${body?.consult_mode ?? ''}`.trim()
+    const reservationRef = `${body?.reservationRef ?? ''}`.trim()
+    const doctorId = `${body?.doctor_id ?? ''}`.trim()
+    const doctorName = `${body?.doctor_name ?? ''}`.trim()
     const notes = `${body?.notes ?? ''}`.trim()
     const mainConcern = `${body?.main_concern ?? ''}`.trim()
     const severity = `${body?.severity ?? ''}`.trim()
@@ -137,6 +140,9 @@ serve(async (req) => {
       requested_date: requestedDate,
       requested_time: requestedTime,
       consult_mode: consultMode || 'Video Call',
+      ...(reservationRef ? { reservationRef } : {}),
+      ...(doctorId ? { doctor_id: doctorId } : {}),
+      ...(doctorName ? { doctor_name: doctorName } : {}),
       notes,
       ...(triageEnabled
         ? {
@@ -156,6 +162,8 @@ serve(async (req) => {
     const metadata = {
       reference,
       booking_json: JSON.stringify(bookingMetadata),
+      ...(reservationRef ? { reservationRef, reservation_ref: reservationRef } : {}),
+      ...(doctorId ? { doctor_id: doctorId } : {}),
     }
 
     let checkoutUrl: string | null = null
@@ -279,6 +287,7 @@ serve(async (req) => {
       service_name: serviceName,
       requested_date: requestedDate,
       requested_time: requestedTime,
+      ...(reservationRef ? { reservation_ref: reservationRef } : {}),
       expires_at: expiresAt,
       created_at: new Date().toISOString(),
       status: demoMode ? 'paid' : 'pending',
@@ -290,18 +299,22 @@ serve(async (req) => {
       ...(checkoutSessionId ? { checkout_session_id: checkoutSessionId } : {}),
     }
 
+    const transactionCandidates = [
+      rowWithProviderIds,
+      baseRow,
+      (() => { const row = { ...baseRow }; delete row.reservation_ref; return row })(),
+    ]
     let insertError: any = null
-    {
-      const res = await db.from('payment_transactions').insert([rowWithProviderIds])
-      insertError = res.error
+    for (const candidate of transactionCandidates) {
+      const result = await db.from('payment_transactions').insert([candidate])
+      if (!result.error) {
+        insertError = null
+        break
+      }
+      insertError = result.error
+      if (result.error.code !== '42703') break
     }
-
-    if (insertError?.code === '42703') {
-      const res2 = await db.from('payment_transactions').insert([baseRow])
-      if (res2.error) throw res2.error
-    } else if (insertError) {
-      throw insertError
-    }
+    if (insertError) throw insertError
 
     return json({
       checkout_url: checkoutUrl,

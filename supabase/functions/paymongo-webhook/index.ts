@@ -85,6 +85,7 @@ const paymongoRetrieve = async (secretKey: string, path: string) => {
 const extractBookingFromMetadata = (metadata: any) => {
   const meta = metadata && typeof metadata === 'object' ? metadata : {}
   const reference = `${meta?.reference || ''}`.trim()
+  const reservationRef = `${meta?.reservationRef || meta?.reservation_ref || ''}`.trim()
   const rawBooking = meta?.booking_json || meta?.booking || ''
   let booking: Record<string, unknown> = {}
   if (rawBooking && typeof rawBooking === 'string') {
@@ -96,7 +97,7 @@ const extractBookingFromMetadata = (metadata: any) => {
   } else if (rawBooking && typeof rawBooking === 'object') {
     booking = rawBooking as Record<string, unknown>
   }
-  return { reference, booking }
+  return { reference, reservationRef: reservationRef || `${booking?.reservationRef || booking?.reservation_ref || ''}`.trim(), booking }
 }
 
 const looksLikeMissingColumnError = (err: any) => {
@@ -112,6 +113,40 @@ const looksLikeMissingColumnError = (err: any) => {
 const isUUID = (value: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-5][0-9a-f]{3}-[089ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(`${value || ''}`)
 
+const confirmSharedReservationPayment = async ({ reservationRef, paymentId, paymentEventId, amount, currency, paidAt }: any) => {
+  const ref = `${reservationRef || ''}`.trim()
+  if (!ref) return null
+  const secret = `${Deno.env.get('SHARED_BOOKING_WEBHOOK_SECRET') || ''}`.trim()
+  const backendBase = `${Deno.env.get('BACKEND_API_BASE_URL') || 'https://api.pascualinga.com'}`.trim().replace(/\/+$/, '')
+  if (!secret) throw new Error('Missing SHARED_BOOKING_WEBHOOK_SECRET for shared booking confirmation.')
+  const body = JSON.stringify({
+    paymentId: `${paymentId || ''}`.trim(),
+    paymentEventId: `${paymentEventId || ''}`.trim() || null,
+    amount: Number.isFinite(Number(amount)) ? Number(amount) : null,
+    currency: `${currency || 'PHP'}`.trim().toUpperCase(),
+    paidAt: `${paidAt || new Date().toISOString()}`,
+  })
+  const timestamp = `${Math.floor(Date.now() / 1000)}`
+  const signature = await hmacSha256Hex(secret, `${timestamp}.${body}`)
+  const response = await fetch(
+    `${backendBase}/api/shared-doctor-booking/reservations/${encodeURIComponent(ref)}/payment-confirmed`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Shared-Booking-Timestamp': timestamp,
+        'X-Shared-Booking-Signature': `sha256=${signature}`,
+      },
+      body,
+    },
+  )
+  const text = await response.text().catch(() => '')
+  let data: any = null
+  try { data = text ? JSON.parse(text) : null } catch (_) {}
+  if (!response.ok) throw new Error(data?.message || text || `Shared booking confirmation failed (${response.status}).`)
+  return data
+}
+
 const insertAppointmentBestEffort = async (db: any, args: any) => {
   const {
     email,
@@ -125,6 +160,9 @@ const insertAppointmentBestEffort = async (db: any, args: any) => {
     serviceType,
     mainConcern,
     reference,
+    reservationRef,
+    doctorId,
+    doctorName,
   } = args
 
   const normalizeEmptyToNull = (v: unknown) => {
@@ -145,6 +183,8 @@ const insertAppointmentBestEffort = async (db: any, args: any) => {
       appointment_time: requestedTime,
       category: serviceCategory,
       service_type: serviceType,
+      ...(reservationRef ? { reservation_ref: reservationRef } : {}),
+      ...(doctorId && isUUID(doctorId) ? { doctor_uuid: doctorId, doctor_id: doctorName || doctorId } : {}),
       main_concern: mainConcern,
       status: 'Confirmed',
       created_at: new Date().toISOString(),
@@ -158,6 +198,8 @@ const insertAppointmentBestEffort = async (db: any, args: any) => {
       appointment_date: requestedDate,
       appointment_time: requestedTime,
       reason: serviceType,
+      ...(reservationRef ? { reservation_ref: reservationRef } : {}),
+      ...(doctorId && isUUID(doctorId) ? { doctor_uuid: doctorId, doctor_id: doctorName || doctorId } : {}),
       main_concern: mainConcern,
       status: 'Confirmed',
       created_at: new Date().toISOString(),
@@ -168,6 +210,8 @@ const insertAppointmentBestEffort = async (db: any, args: any) => {
       appointment_time: requestedTime,
       category: serviceCategory,
       service_type: serviceType,
+      ...(reservationRef ? { reservation_ref: reservationRef } : {}),
+      ...(doctorId && isUUID(doctorId) ? { doctor_uuid: doctorId, doctor_id: doctorName || doctorId } : {}),
       main_concern: mainConcern,
     },
     {
@@ -175,6 +219,8 @@ const insertAppointmentBestEffort = async (db: any, args: any) => {
       appointment_date: requestedDate,
       appointment_time: requestedTime,
       reason: serviceType,
+      ...(reservationRef ? { reservation_ref: reservationRef } : {}),
+      ...(doctorId && isUUID(doctorId) ? { doctor_uuid: doctorId, doctor_id: doctorName || doctorId } : {}),
       main_concern: mainConcern,
     },
     {
@@ -225,6 +271,8 @@ const insertApprovalRequestBestEffort = async (db: any, args: any) => {
     status,
     doctorName,
     nurseName,
+    reservationRef,
+    doctorId,
   } = args
 
   const base: Record<string, unknown> = {
@@ -236,6 +284,8 @@ const insertApprovalRequestBestEffort = async (db: any, args: any) => {
     reason,
     doctor_name: doctorName,
     nurse_name: nurseName,
+    ...(reservationRef ? { reservation_ref: reservationRef } : {}),
+    ...(doctorId && isUUID(doctorId) ? { doctor_id: doctorId } : {}),
     created_at: new Date().toISOString(),
   }
 
@@ -363,6 +413,7 @@ Deno.serve(async (req) => {
     const payloadAttrs = payloadData?.attributes
 
     let reference = ''
+    let reservationRef = ''
     let booking: Record<string, unknown> = {}
     const paymentIntentId = `${payloadAttrs?.payment_intent_id || ''}`.trim()
     const directRefNumber = `${payloadAttrs?.reference_number || ''}`.trim()
@@ -385,11 +436,13 @@ Deno.serve(async (req) => {
       const csMetadata = payloadAttrs?.metadata
       const extracted = extractBookingFromMetadata(csMetadata)
       reference = extracted.reference || directRefNumber || `${payloadAttrs?.reference_number || ''}`.trim()
+      reservationRef = extracted.reservationRef || ''
       booking = extracted.booking
     } else if (eventType === 'payment.paid') {
       const paymentMetadata = payloadAttrs?.metadata
       const extracted = extractBookingFromMetadata(paymentMetadata)
       reference = extracted.reference || directRefNumber
+      reservationRef = extracted.reservationRef || ''
       booking = extracted.booking
 
       if ((!reference || !booking || Object.keys(booking).length === 0) && paymentIntentId) {
@@ -399,6 +452,7 @@ Deno.serve(async (req) => {
           const piAttrs = piRes?.data?.attributes
           const piExtracted = extractBookingFromMetadata(piAttrs?.metadata)
           reference = reference || piExtracted.reference || directRefNumber
+          reservationRef = reservationRef || piExtracted.reservationRef || ''
           booking = Object.keys(booking).length ? booking : piExtracted.booking
         }
       }
@@ -407,6 +461,7 @@ Deno.serve(async (req) => {
       const paymentMetadata = paymentAttrs?.metadata
       const extracted = extractBookingFromMetadata(paymentMetadata)
       reference = extracted.reference || directRefNumber
+      reservationRef = extracted.reservationRef || ''
       booking = extracted.booking
 
       const directPaymentIntentId = `${paymentAttrs?.payment_intent_id || ''}`.trim()
@@ -417,6 +472,7 @@ Deno.serve(async (req) => {
           const piAttrs = piRes?.data?.attributes
           const piExtracted = extractBookingFromMetadata(piAttrs?.metadata)
           reference = reference || piExtracted.reference || directRefNumber
+          reservationRef = reservationRef || piExtracted.reservationRef || ''
           booking = Object.keys(booking).length ? booking : piExtracted.booking
         }
       }
@@ -503,14 +559,48 @@ Deno.serve(async (req) => {
 
     reference = `${reference || ''}`.trim()
     booking = booking || {}
+    reservationRef = `${reservationRef || booking?.reservationRef || booking?.reservation_ref || ''}`.trim()
 
     await updatePaymentTransactionPaidBestEffort(db, { reference, referenceNumber: directRefNumber, paymentIntentId, checkoutSessionId })
+
+    let sharedReservationOutcome: any = null
+    if (reservationRef) {
+      const rawPaidAt = payloadAttrs?.paid_at ?? payloadAttrs?.created_at
+      const parsedPaidAt = typeof rawPaidAt === 'number'
+        ? new Date(rawPaidAt < 1000000000000 ? rawPaidAt * 1000 : rawPaidAt)
+        : new Date(`${rawPaidAt || ''}`)
+      sharedReservationOutcome = await confirmSharedReservationPayment({
+        reservationRef,
+        paymentId: payloadDataId || paymentIntentId || checkoutSessionId,
+        paymentEventId: `${payload?.data?.id || ''}`.trim(),
+        amount: payloadAttrs?.amount,
+        currency: payloadAttrs?.currency || 'PHP',
+        paidAt: Number.isFinite(parsedPaidAt.getTime()) ? parsedPaidAt.toISOString() : new Date().toISOString(),
+      })
+      if (`${sharedReservationOutcome?.status || ''}`.toLowerCase() === 'payment_received_late' && sharedReservationOutcome?.refundReviewRequired === true) {
+        const lateOut = {
+          received: true,
+          eventType: eventType || null,
+          reference: reference || null,
+          reservationRef,
+          reservationStatus: 'payment_received_late',
+          refundReviewRequired: true,
+          bookingCreated: false,
+        }
+        console.log('paymongo-webhook result', JSON.stringify(lateOut))
+        return json(lateOut)
+      }
+      if (`${sharedReservationOutcome?.status || ''}`.toLowerCase() !== 'confirmed') {
+        throw new Error('Shared reservation did not confirm after verified payment.')
+      }
+    }
 
     if (!reference) {
       const out = {
         received: true,
         eventType: eventType || null,
         reference: null,
+        reservationRef: reservationRef || null,
         paymentIntentId: paymentIntentId || null,
         txFound,
       }
@@ -526,6 +616,10 @@ Deno.serve(async (req) => {
     const serviceName = `${booking?.service_name || ''}`.trim() || txServiceName
     const requestedDate = `${booking?.requested_date || ''}`.trim() || txRequestedDate
     const requestedTime = `${booking?.requested_time || ''}`.trim() || txRequestedTime
+    const doctorId = `${booking?.doctor_id || booking?.doctorId || ''}`.trim()
+    const doctorName = `${booking?.doctor_name || booking?.doctorName || ''}`.trim()
+    const reservationTag = reservationRef ? ` | RESERVATIONREF:${reservationRef}` : ''
+    const doctorTag = doctorId ? ` | DOCTORID:${doctorId}` : ''
     const bookingKeys = Object.keys(booking || {})
     const usedTransactionFallback =
       !!txFound &&
@@ -605,11 +699,11 @@ Deno.serve(async (req) => {
         const exists = approvalMatchCount > 0
         if (!exists && email && requestedDate && requestedTime) {
           const patientName = `${[firstName, lastName].filter(Boolean).join(' ')}`.trim() || email
-          const reasonText = reasonNeedle.startsWith('%') ? `Video Consultation | PAYREF:${reference}` : reasonNeedle
+          const reasonText = reasonNeedle.startsWith('%') ? `Video Consultation | PAYREF:${reference}${reservationTag}${doctorTag}` : reasonNeedle
           const insertReason =
             serviceCategory || serviceName
-              ? `Video Consultation - ${serviceCategory}${serviceName ? `: ${serviceName}` : ''} | PAYREF:${reference}`
-              : `Video Consultation | PAYREF:${reference}`
+              ? `Video Consultation - ${serviceCategory}${serviceName ? `: ${serviceName}` : ''} | PAYREF:${reference}${reservationTag}${doctorTag}`
+              : `Video Consultation | PAYREF:${reference}${reservationTag}${doctorTag}`
 
           const ins = await insertApprovalRequestBestEffort(db, {
             patientId,
@@ -619,8 +713,10 @@ Deno.serve(async (req) => {
             requestedTime,
             reason: insertReason || reasonText,
             status: 'Approved',
-            doctorName: 'Doctor',
+            doctorName: doctorName || 'Doctor',
             nurseName: 'Nurse',
+            reservationRef,
+            doctorId,
           })
           approvalInserted = ins.inserted === true
           approvalId = ins.id ?? null
@@ -639,7 +735,7 @@ Deno.serve(async (req) => {
         serviceCategory || serviceName
           ? `Video Consultation - ${serviceCategory}: ${serviceName}`
           : 'Video Consultation'
-      const computedServiceType = `${baseLabel} | PAYREF:${reference}`
+      const computedServiceType = `${baseLabel} | PAYREF:${reference}${reservationTag}${doctorTag}`
       const mainConcern = serviceName || serviceCategory || baseLabel
 
       let alreadyExists = false
@@ -679,6 +775,9 @@ Deno.serve(async (req) => {
           serviceType: computedServiceType,
           mainConcern,
           reference,
+          reservationRef,
+          doctorId,
+          doctorName,
         })
         appointmentInserted = insertRes.inserted === true
         appointmentId = insertRes.id ?? null

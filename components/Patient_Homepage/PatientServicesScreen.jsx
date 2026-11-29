@@ -421,6 +421,11 @@ export default function PatientServicesScreen() {
   const [availableSlots, setAvailableSlots] = useState([]);
   const [loadingSlots, setLoadingSlots] = useState(false);
   const [slotFetchError, setSlotFetchError] = useState('');
+  const [sharedScheduleFlowEnabled, setSharedScheduleFlowEnabled] = useState(false);
+  const [bookingConfigLoading, setBookingConfigLoading] = useState(false);
+  const [sharedReservationRef, setSharedReservationRef] = useState('');
+  const [sharedReservationStatus, setSharedReservationStatus] = useState('');
+  const sharedReservationRefRef = useRef('');
   const [availabilityLoading, setAvailabilityLoading] = useState(false);
   const [availabilityError, setAvailabilityError] = useState('');
   const [disabledDateMarks, setDisabledDateMarks] = useState({});
@@ -434,6 +439,7 @@ export default function PatientServicesScreen() {
   const [videoHoldRef, setVideoHoldRef] = useState('');
   const [videoHoldStatusText, setVideoHoldStatusText] = useState('');
   const [videoHoldModalVisible, setVideoHoldModalVisible] = useState(false);
+  const availabilitySlotsRequestIdRef = useRef(0);
   const confirmBookingRef = useRef(null);
   const paymentPollIntervalRef = useRef(null);
   const autoFinalizePaymentRef = useRef(false);
@@ -1132,6 +1138,7 @@ export default function PatientServicesScreen() {
       const mm = `${now.getMonth() + 1}`.padStart(2, '0');
       setCalendarMonth(`${yyyy}-${mm}`);
     }
+    setBookingConfigLoading(true);
     setBookingModalVisible(true);
   }, [cartItems, referralAiMinScore, selectedCartTotalDisplay]);
 
@@ -1264,6 +1271,35 @@ export default function PatientServicesScreen() {
     },
     [getApiBaseUrl, patientFirstName, patientLastName],
   );
+  const apiFetchJsonLatestRef = useRef(apiFetchJson);
+  apiFetchJsonLatestRef.current = apiFetchJson;
+
+  const setActiveSharedReservation = useCallback((value) => {
+    const ref = `${value || ''}`.trim();
+    sharedReservationRefRef.current = ref;
+    setSharedReservationRef(ref);
+  }, []);
+
+  const releaseSharedReservation = useCallback(async (reservationRef = sharedReservationRefRef.current) => {
+    const ref = `${reservationRef || ''}`.trim();
+    if (!ref) return null;
+    try {
+      const result = await apiFetchJsonLatestRef.current(
+        `/api/shared-doctor-booking/reservations/${encodeURIComponent(ref)}`,
+        { method: 'DELETE' },
+      );
+      if (!result.ok && result.status !== 404) {
+        throw new Error(result.json?.message || result.text || 'Unable to release the reservation.');
+      }
+      const status = `${result.json?.status || ''}`.toLowerCase();
+      setSharedReservationStatus(status || 'released');
+      if (sharedReservationRefRef.current === ref) setActiveSharedReservation('');
+      return result.json;
+    } catch (error) {
+      console.log('[Shared booking] Reservation release failed', `${error?.message || error}`);
+      return null;
+    }
+  }, [setActiveSharedReservation]);
 
   const buildMeetingRoomId = useCallback(() => {
     const base = normalizeSpecialtyKey(selectedService?.name || '') || 'consultation';
@@ -1628,219 +1664,166 @@ export default function PatientServicesScreen() {
     setSelectedDoctorName('');
   }, [bookingModalVisible, isOnsiteConsult]);
 
-  const filterBookedSlots = useCallback(async (slots, date, doctorId) => {
-    if (!Array.isArray(slots) || !slots.length || !date) return slots;
-    
-    try {
-      // Fetch all non-cancelled/non-declined appointments for this date
-      const [apptRes, reqRes] = await Promise.all([
-        supabase
-          .from('appointments')
-          .select('appointment_time')
-          .eq('appointment_date', date)
-          .not('status', 'ilike', '%cancel%')
-          .not('status', 'ilike', '%decline%'),
-        supabase
-          .from('appointment_approval_requests')
-          .select('requested_time')
-          .eq('requested_date', date)
-          .not('status', 'ilike', '%cancel%')
-          .not('status', 'ilike', '%decline%')
-      ]);
-
-      const takenTimes = new Set([
-        ...(apptRes.data || []).map(a => `${a.appointment_time || ''}`.slice(0, 5)),
-        ...(reqRes.data || []).map(r => `${r.requested_time || ''}`.slice(0, 5))
-      ]);
-
-      return slots.filter(s => {
-        const slotTime = `${s.value || ''}`.slice(0, 5);
-        return !takenTimes.has(slotTime);
-      });
-    } catch (e) {
-      console.log('Error filtering booked slots:', e);
-      return slots;
-    }
-  }, []);
-
-  const fetchAvailableSlots = useCallback(async () => {
-    if (!bookingModalVisible || !isVideoConsult) return;
-    if (!selectedDate) return;
-    const doctorIdForApi = `${selectedDoctorId || selectedDoctorEmail || ''}`.trim();
-    if (!doctorIdForApi) return;
-
-    setLoadingSlots(true);
-    setSlotFetchError('');
-    try {
-      const dn = `${selectedDoctorName || selectedDoctorEmail || ''}`.trim();
-      const doctorNameParam = dn ? `&doctorName=${encodeURIComponent(dn)}` : '';
-      const apiRes = await apiFetchJson(
-        `/api/video-consults/slots?date=${encodeURIComponent(selectedDate)}&autoAssign=false&doctorId=${encodeURIComponent(doctorIdForApi)}${doctorNameParam}`,
-      );
-
-      if (!apiRes.ok || !Array.isArray(apiRes.json)) {
-        throw new Error(apiRes.json?.message || apiRes.text || 'Failed to load slots');
-      }
-
-      const slots = apiRes.json
-        .map((s) => ({
-          label: formatTimeToAmPm(`${s?.time || ''}`.trim()) || `${s?.time || ''}`.trim(),
-          value: `${s?.time || ''}`.trim(),
-          date: `${s?.date || selectedDate}`.trim(),
-          doctorId: `${s?.doctorId || doctorIdForApi}`.trim(),
-        }))
-        .filter((s) => !!s.value);
-
-      const filtered = await filterBookedSlots(slots, selectedDate, doctorIdForApi);
-      setAvailableSlots(filtered);
-    } catch (e) {
-      setAvailableSlots([]);
-      setSlotFetchError(`${e?.message || e || 'Failed to load slots'}`);
-    } finally {
+  const fetchSharedAvailabilitySlots = useCallback(async () => {
+    const requestId = (availabilitySlotsRequestIdRef.current += 1);
+    if (bookingConfigLoading) {
       setLoadingSlots(false);
+      return;
     }
-  }, [
-    apiFetchJson,
-    bookingModalVisible,
-    isVideoConsult,
-    selectedDate,
-    selectedDoctorEmail,
-    selectedDoctorId,
-    selectedDoctorName,
-  ]);
-
-  const fetchOnsiteSlots = useCallback(async () => {
-    if (!bookingModalVisible || !isOnsiteConsult) return;
-    if (!selectedDate) return;
-    const looksLikeUuid = (value) =>
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[089ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-        `${value || ''}`.trim(),
-      );
-    const doctorIdForApi = `${selectedDoctorId || ''}`.trim();
-    if (!doctorIdForApi) return;
-    if (!looksLikeUuid(doctorIdForApi)) {
+    if (!bookingModalVisible || (!isVideoConsult && !isOnsiteConsult) || !selectedDate) {
       setAvailableSlots([]);
-      setSlotFetchError('Invalid doctor id. Please contact admin.');
+      setSlotFetchError('');
+      setLoadingSlots(false);
       return;
     }
 
+    const doctorIdForApi = `${selectedDoctorDbId || selectedDoctorId || ''}`.trim();
+    if (!doctorIdForApi) {
+      setAvailableSlots([]);
+      setLoadingSlots(false);
+      return;
+    }
+    const looksLikeUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[089ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(doctorIdForApi);
+    if (!looksLikeUuid) {
+      setAvailableSlots([]);
+      setSlotFetchError('Invalid doctor id. Please contact the clinic.');
+      setLoadingSlots(false);
+      return;
+    }
+
+    setAvailableSlots([]);
     setLoadingSlots(true);
     setSlotFetchError('');
     try {
-      const apiRes = await apiFetchJson(
-        `/api/doctors/${encodeURIComponent(doctorIdForApi)}/availability/slots?date=${encodeURIComponent(selectedDate)}&mode=onsite`,
-      );
-      if (!apiRes.ok && (apiRes.status === 401 || apiRes.status === 403)) {
-        setAvailableSlots([]);
-        setSlotFetchError('Session expired. Please login again.');
-        return;
-      }
-      if (!apiRes.ok || (!Array.isArray(apiRes.json) && !Array.isArray(apiRes.json?.data) && !Array.isArray(apiRes.json?.slots))) {
-        throw new Error(apiRes.json?.message || apiRes.text || 'Failed to load slots');
+      const slotsPath = sharedScheduleFlowEnabled
+        ? `/api/shared-doctor-booking/doctors/${encodeURIComponent(doctorIdForApi)}/slots?date=${encodeURIComponent(selectedDate)}`
+        : isVideoConsult
+          ? `/api/video-consults/slots?date=${encodeURIComponent(selectedDate)}&autoAssign=false&doctorId=${encodeURIComponent(doctorIdForApi)}`
+          : `/api/doctors/${encodeURIComponent(doctorIdForApi)}/availability/slots?date=${encodeURIComponent(selectedDate)}&mode=onsite`;
+      const apiRes = await apiFetchJson(slotsPath);
+      if (!apiRes.ok) {
+        if (apiRes.status === 401 || apiRes.status === 403) throw new Error('Session expired. Please log in again.');
+        throw new Error(apiRes.json?.message || apiRes.text || 'Could not load the doctor’s schedule.');
       }
 
       const rawSlots = Array.isArray(apiRes.json)
         ? apiRes.json
         : Array.isArray(apiRes.json?.slots)
           ? apiRes.json.slots
-          : Array.isArray(apiRes.json?.data)
-            ? apiRes.json.data
-            : [];
-
+          : Array.isArray(apiRes.json?.data?.slots)
+            ? apiRes.json.data.slots
+            : Array.isArray(apiRes.json?.data)
+              ? apiRes.json.data
+              : [];
       const slots = rawSlots
-        .map((s) => {
-          const rawTime = typeof s === 'string' ? s : `${s?.time || s?.value || ''}`.trim();
-          const time = `${rawTime || ''}`.trim();
-          if (!time) return null;
-          const label = formatTimeToAmPm(time) || time;
-          return { label, value: time, date: selectedDate, doctorId: doctorIdForApi };
+        .map((slot) => {
+          const value = `${typeof slot === 'string' ? slot : slot?.time || slot?.value || slot?.startTime || slot?.start_time || ''}`.trim();
+          if (!value) return null;
+          return {
+            value: value.slice(0, 5),
+            label: formatTimeToAmPm(value),
+            date: selectedDate,
+            doctorId: doctorIdForApi,
+          };
         })
         .filter(Boolean);
 
-      const filtered = await filterBookedSlots(slots, selectedDate, doctorIdForApi);
-      setAvailableSlots(filtered);
+      if (requestId === availabilitySlotsRequestIdRef.current) setAvailableSlots(slots);
     } catch (e) {
-      setAvailableSlots([]);
-      setSlotFetchError(`${e?.message || e || 'Failed to load slots'}`);
+      if (requestId === availabilitySlotsRequestIdRef.current) {
+        setAvailableSlots([]);
+        setSlotFetchError(`${e?.message || e || 'Could not load the doctor’s schedule.'}`);
+      }
     } finally {
-      setLoadingSlots(false);
+      if (requestId === availabilitySlotsRequestIdRef.current) setLoadingSlots(false);
     }
-  }, [apiFetchJson, bookingModalVisible, isOnsiteConsult, selectedDate, selectedDoctorEmail, selectedDoctorId]);
+  }, [apiFetchJson, bookingConfigLoading, bookingModalVisible, isOnsiteConsult, isVideoConsult, selectedDate, selectedDoctorDbId, selectedDoctorId, sharedScheduleFlowEnabled]);
 
-  const fetchVideoAvailability = useCallback(async () => {
-    if (!bookingModalVisible || !isVideoConsult) return;
+  useEffect(() => {
+    fetchSharedAvailabilitySlots();
+    return () => {
+      availabilitySlotsRequestIdRef.current += 1;
+    };
+  }, [fetchSharedAvailabilitySlots]);
+
+  useEffect(() => {
+    setAvailableSlots([]);
+    setPreferredTime('');
+    setTimeValue(new Date());
+    setFieldError('time', '');
+  }, [selectedDate, selectedDoctorDbId, selectedDoctorId]);
+
+  useEffect(() => {
+    if (!bookingModalVisible) return undefined;
+    let active = true;
+    setBookingConfigLoading(true);
+    setSharedScheduleFlowEnabled(false);
+    apiFetchJsonLatestRef.current('/api/shared-doctor-booking/config')
+      .then((result) => {
+        if (active) setSharedScheduleFlowEnabled(!!result?.ok && result?.json?.enabled === true);
+      })
+      .catch(() => {
+        if (active) setSharedScheduleFlowEnabled(false);
+      })
+      .finally(() => {
+        if (active) setBookingConfigLoading(false);
+      });
+    return () => { active = false; };
+  }, [bookingModalVisible]);
+
+  const fetchLegacyVideoAvailability = useCallback(async () => {
+    if (bookingConfigLoading || !bookingModalVisible || !isVideoConsult || sharedScheduleFlowEnabled) return;
     const doctorIdForApi = `${selectedDoctorId || selectedDoctorEmail || ''}`.trim();
     if (!doctorIdForApi) {
       setDisabledDateMarks({});
       setAvailabilityError('');
       return;
     }
-
-    const toIso = (d) => {
-      const yyyy = d.getFullYear();
-      const mm = `${d.getMonth() + 1}`.padStart(2, '0');
-      const dd = `${d.getDate()}`.padStart(2, '0');
-      return `${yyyy}-${mm}-${dd}`;
-    };
-
-    const from = toIso(new Date());
-    const to = toIso(new Date(Date.now() + 60 * 24 * 60 * 60 * 1000));
-
+    const toIso = (date) => `${date.getFullYear()}-${`${date.getMonth() + 1}`.padStart(2, '0')}-${`${date.getDate()}`.padStart(2, '0')}`;
+    const fromDate = new Date();
+    const endDate = new Date(Date.now() + 60 * 24 * 60 * 60 * 1000);
     setAvailabilityLoading(true);
     setAvailabilityError('');
     try {
-      const dn = `${selectedDoctorName || selectedDoctorEmail || ''}`.trim();
-      const doctorNameParam = dn ? `&doctorName=${encodeURIComponent(dn)}` : '';
-      const apiRes = await apiFetchJson(
-        `/api/video-consults/availability?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&doctorId=${encodeURIComponent(doctorIdForApi)}${doctorNameParam}`,
+      const doctorName = `${selectedDoctorName || selectedDoctorEmail || ''}`.trim();
+      const doctorNameParam = doctorName ? `&doctorName=${encodeURIComponent(doctorName)}` : '';
+      const result = await apiFetchJson(
+        `/api/video-consults/availability?from=${encodeURIComponent(toIso(fromDate))}&to=${encodeURIComponent(toIso(endDate))}&doctorId=${encodeURIComponent(doctorIdForApi)}${doctorNameParam}`,
       );
-
-      if (!apiRes.ok) {
-        if (apiRes.status === 404) {
-          setDisabledDateMarks({});
-          return;
-        }
-        throw new Error(apiRes.json?.message || apiRes.text || 'Failed to load availability');
-      }
-
-      const rawDates =
-        (Array.isArray(apiRes.json) && apiRes.json) ||
-        (Array.isArray(apiRes.json?.dates) && apiRes.json.dates) ||
-        (Array.isArray(apiRes.json?.availableDates) && apiRes.json.availableDates) ||
-        (Array.isArray(apiRes.json?.data) && apiRes.json.data) ||
-        [];
-
-      const availableSet = new Set(
-        rawDates
-          .map((d) => `${d || ''}`.trim())
-          .filter(Boolean),
-      );
-
+      if (!result.ok) throw new Error(result.json?.message || result.text || 'Failed to load availability');
+      const dates = (Array.isArray(result.json) && result.json)
+        || (Array.isArray(result.json?.dates) && result.json.dates)
+        || (Array.isArray(result.json?.availableDates) && result.json.availableDates)
+        || (Array.isArray(result.json?.data) && result.json.data)
+        || [];
+      const available = new Set(dates.map((item) => typeof item === 'string' ? item.trim() : `${item?.date || item?.available_date || ''}`.trim()).filter(Boolean));
       const marks = {};
       for (let i = 0; i <= 60; i += 1) {
-        const d = toIso(new Date(Date.now() + i * 24 * 60 * 60 * 1000));
-        if (!availableSet.has(d)) marks[d] = { disabled: true, disableTouchEvent: true };
+        const date = new Date();
+        date.setDate(date.getDate() + i);
+        const key = toIso(date);
+        if (!available.has(key)) marks[key] = { disabled: true, disableTouchEvent: true };
       }
       setDisabledDateMarks(marks);
-    } catch (e) {
+    } catch (error) {
       setDisabledDateMarks({});
-      setAvailabilityError(`${e?.message || e || 'Failed to load availability'}`);
+      setAvailabilityError(`${error?.message || error || 'Failed to load availability'}`);
     } finally {
       setAvailabilityLoading(false);
     }
-  }, [apiFetchJson, bookingModalVisible, isVideoConsult, selectedDoctorEmail, selectedDoctorId, selectedDoctorName]);
+  }, [apiFetchJson, bookingConfigLoading, bookingModalVisible, isVideoConsult, selectedDoctorEmail, selectedDoctorId, selectedDoctorName, sharedScheduleFlowEnabled]);
 
   useEffect(() => {
-    fetchVideoAvailability();
-  }, [fetchVideoAvailability]);
+    fetchLegacyVideoAvailability();
+  }, [fetchLegacyVideoAvailability]);
 
   const fetchOnsiteAvailability = useCallback(async () => {
-    if (!bookingModalVisible || !isOnsiteConsult) return;
+    if (bookingConfigLoading || !bookingModalVisible || (!isOnsiteConsult && !(isVideoConsult && sharedScheduleFlowEnabled))) return;
     const looksLikeUuid = (value) =>
       /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[089ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
         `${value || ''}`.trim(),
       );
-    const doctorIdForApi = `${selectedDoctorId || ''}`.trim();
+    const doctorIdForApi = `${selectedDoctorDbId || selectedDoctorId || ''}`.trim();
     if (!doctorIdForApi) {
       setDisabledDateMarks({});
       setAvailabilityError('');
@@ -1871,7 +1854,8 @@ export default function PatientServicesScreen() {
     const from = `${monthKey}-01`;
     const to = `${monthKey}-${`${lastDay}`.padStart(2, '0')}`;
     const allDates = Array.from({ length: lastDay }, (_, i) => `${monthKey}-${`${i + 1}`.padStart(2, '0')}`);
-    const cacheKey = `${doctorIdForApi}:${monthKey}`;
+    const availabilityMode = 'onsite';
+    const cacheKey = `${doctorIdForApi}:${monthKey}:${availabilityMode}`;
 
     setAvailabilityLoading(true);
     setAvailabilityError('');
@@ -1898,7 +1882,9 @@ export default function PatientServicesScreen() {
       onsiteAvailabilityInFlightRef.current = { key: cacheKey, startedAt: Date.now() };
     }
     try {
-      const path = `/api/doctors/${encodeURIComponent(doctorIdForApi)}/availability?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&mode=onsite`;
+      const path = sharedScheduleFlowEnabled
+        ? `/api/shared-doctor-booking/doctors/${encodeURIComponent(doctorIdForApi)}/calendar?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`
+        : `/api/doctors/${encodeURIComponent(doctorIdForApi)}/availability?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&mode=${availabilityMode}`;
       console.log('[Onsite Availability] Request', {
         doctorId: doctorIdForApi,
         month: monthKey,
@@ -1907,7 +1893,7 @@ export default function PatientServicesScreen() {
       const invokeProxy = async () => {
         const email = `${(await AsyncStorage.getItem('userEmail')) || ''}`.trim().toLowerCase();
         const { data, error } = await supabase.functions.invoke('doctor-availability-proxy', {
-          body: { doctorId: doctorIdForApi, from, to, mode: 'onsite', userEmail: email },
+          body: { doctorId: doctorIdForApi, from, to, mode: availabilityMode, userEmail: email },
         });
         if (error) throw new Error(error.message || 'Failed to load availability');
         if (data?.ok) return { ok: true, status: 200, json: data.data, text: '' };
@@ -1925,6 +1911,7 @@ export default function PatientServicesScreen() {
       } catch (e) {
         const msg = `${e?.message || e || ''}`.trim().toLowerCase();
         if (msg === 'timeout') {
+          if (sharedScheduleFlowEnabled) throw new Error('Shared availability is temporarily unavailable. Please try again.');
           console.log('[Onsite Availability] Direct call timed out; using proxy');
           apiRes = await invokeProxy();
         } else {
@@ -1942,7 +1929,7 @@ export default function PatientServicesScreen() {
         });
       }
 
-      if (!apiRes.ok && (apiRes.status === 401 || apiRes.status === 403)) {
+      if (!sharedScheduleFlowEnabled && !apiRes.ok && (apiRes.status === 401 || apiRes.status === 403)) {
         apiRes = await invokeProxy();
       }
 
@@ -2177,15 +2164,19 @@ export default function PatientServicesScreen() {
       }
       if (requestId === onsiteAvailabilityRequestIdRef.current) setAvailabilityLoading(false);
     }
-  }, [apiFetchJson, bookingModalVisible, calendarMonth, getApiBaseUrl, isOnsiteConsult, selectedDoctorId]);
+  }, [apiFetchJson, bookingConfigLoading, bookingModalVisible, calendarMonth, getApiBaseUrl, isOnsiteConsult, isVideoConsult, selectedDoctorDbId, selectedDoctorId, sharedScheduleFlowEnabled]);
 
   useEffect(() => {
     fetchOnsiteAvailability();
   }, [fetchOnsiteAvailability]);
 
   const fetchDoctorBlockedDates = useCallback(async () => {
-    if (!bookingModalVisible) return;
+    if (bookingConfigLoading || !bookingModalVisible) return;
     if (!isOnsiteConsult && !isVideoConsult) return;
+    if (sharedScheduleFlowEnabled) {
+      setDoctorBlockedDateMarks({});
+      return;
+    }
     const rawDoctorId = `${selectedDoctorDbId || selectedDoctorId || ''}`.trim();
     const rawApiDoctorId = `${selectedDoctorId || ''}`.trim();
     const rawDbDoctorId = `${selectedDoctorDbId || ''}`.trim();
@@ -2272,15 +2263,19 @@ export default function PatientServicesScreen() {
       if (!ignorable) setAvailabilityError(`${e?.message || e || 'Failed to load doctor availability'}`);
       setDoctorBlockedDateMarks({});
     }
-  }, [bookingModalVisible, calendarMonth, isOnsiteConsult, isVideoConsult, selectedDoctorDbId, selectedDoctorId]);
+  }, [bookingConfigLoading, bookingModalVisible, calendarMonth, isOnsiteConsult, isVideoConsult, selectedDoctorDbId, selectedDoctorId, sharedScheduleFlowEnabled]);
 
   useEffect(() => {
     fetchDoctorBlockedDates();
   }, [fetchDoctorBlockedDates]);
 
   const fetchSpecialtyBlockedDates = useCallback(async () => {
-    if (!bookingModalVisible) return;
+    if (bookingConfigLoading || !bookingModalVisible) return;
     if (!isOnsiteConsult) return;
+    if (sharedScheduleFlowEnabled) {
+      setSpecialtyBlockedDateMarks({});
+      return;
+    }
 
     const normalizeYyyyMm = (ym) => {
       const m = `${ym || ''}`.trim().match(/^(\d{4})-(\d{2})$/);
@@ -2382,7 +2377,7 @@ export default function PatientServicesScreen() {
       if (!ignorable) setAvailabilityError(`${e?.message || e || 'Failed to load doctor availability'}`);
       setSpecialtyBlockedDateMarks({});
     }
-  }, [availableDoctors, bookingModalVisible, calendarMonth, isOnsiteConsult]);
+  }, [availableDoctors, bookingConfigLoading, bookingModalVisible, calendarMonth, isOnsiteConsult, sharedScheduleFlowEnabled]);
 
   useEffect(() => {
     fetchSpecialtyBlockedDates();
@@ -2763,11 +2758,36 @@ export default function PatientServicesScreen() {
 
       let paid = false;
 
+      if (sharedReservationRefRef.current) {
+        const statusRes = await apiFetchJsonLatestRef.current(
+          `/api/shared-doctor-booking/reservations/${encodeURIComponent(sharedReservationRefRef.current)}`,
+        );
+        if (!statusRes.ok) {
+          setPaymentStatusText(statusRes.json?.message || 'Unable to confirm the booking status yet. Please check again shortly.');
+          return { paid: false };
+        }
+        const reservationStatus = `${statusRes.json?.status || ''}`.toLowerCase();
+        setSharedReservationStatus(reservationStatus);
+        if (reservationStatus === 'payment_received_late' && statusRes.json?.refundReviewRequired === true) {
+          setPaymentStatusText('Payment arrived after the reservation expired. The clinic is reviewing it; no appointment was created.');
+          return { paid: false, late: true };
+        }
+        if (reservationStatus !== 'confirmed') {
+          setPaymentStatusText(
+            ['expired', 'released'].includes(reservationStatus)
+              ? 'This reservation has expired. Please choose another available time.'
+              : 'Payment is being confirmed. Your booking status will update here shortly.',
+          );
+          return { paid: false };
+        }
+        paid = true;
+      }
+
       // --- MANUAL TAP x3 FORCE APPROVE (workaround when webhook is not deployed!) ---
       // If user taps "Check Payment" button 3 or more times QUICKLY (after actually paying,
       // when webhook is delayed/missing), treat as paid. Trigger the success flow immediately
       // so user is not stuck on the QR spinner forever even without backend webhook deployed.
-      if (isManualTap) {
+      if (!sharedScheduleFlowEnabled && isManualTap) {
         let tapCount = 0;
         try {
           const k = `tapCount:${trimmedRef}`;
@@ -3080,9 +3100,14 @@ export default function PatientServicesScreen() {
           setPaymentModalVisible(false);
         } catch (_) {}
         try {
-          await new Promise((resolve) => setTimeout(resolve, 50));
+          await new Promise((resolve) => setTimeout(resolve, 350));
         } catch (_) {}
 
+        if (!paymentFinalizeInFlightRef.current) return { paid: true };
+        setBookingModalVisible(true);
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        } catch (_) {}
         if (!paymentFinalizeInFlightRef.current) return { paid: true };
         try {
           confirmBookingRef.current?.();
@@ -3105,7 +3130,7 @@ export default function PatientServicesScreen() {
     } finally {
       setCheckingPaymentNow(false);
     }
-  }, [paymentModalVisible, paymentReference, selectedDate, selectedService, selectedSubService, timeValue]);
+  }, [paymentModalVisible, paymentReference, selectedDate, selectedService, selectedSubService, timeValue, sharedScheduleFlowEnabled]);
 
   const saveBookedService = async (booking) => {
     const email = `${(await AsyncStorage.getItem('userEmail')) || ''}`.trim().toLowerCase();
@@ -3668,32 +3693,34 @@ export default function PatientServicesScreen() {
     if (fieldTouched.time) setFieldError('time', validatePreferredTime(value));
   };
 
-  const onTimeChange = (event, selectedDate) => {
-    setShowTimePicker(Platform.OS === 'ios');
-    if (selectedDate) {
-      const hours = selectedDate.getHours();
-      
-      // Validation: 7 AM to 5 PM (17:00)
-      if (consultMode !== 'Video Call' && (hours < 7 || hours >= 17)) {
-        Alert.alert(
-          'Outside Service Hours',
-          'Appointments are only available from 7:00 AM to 5:00 PM.'
-        );
-        return;
-      }
-
-      setTimeValue(selectedDate);
-      const formattedTime = selectedDate.toLocaleTimeString([], { 
-        hour: '2-digit', 
-        minute: '2-digit',
-        hour12: true 
-      });
-      setPreferredTime(formattedTime);
-      setFieldError('time', '');
-    }
+  const selectAvailableDoctorSlot = (slot) => {
+    const time = `${slot?.value || ''}`.trim();
+    const match = time.match(/^(\d{1,2}):(\d{2})/);
+    if (!selectedDate || !match) return;
+    const nextTime = new Date(`${selectedDate}T00:00:00`);
+    if (Number.isNaN(nextTime.getTime())) return;
+    nextTime.setHours(Number(match[1]), Number(match[2]), 0, 0);
+    setTimeValue(nextTime);
+    setPreferredTimeValue(formatTimeToAmPm(time));
+    setFieldError('time', '');
   };
 
-  const startGcashPayment = async () => {
+  const onTimeChange = (event, selectedTime) => {
+    setShowTimePicker(Platform.OS === 'ios');
+    if (!selectedTime) return;
+    const hours = selectedTime.getHours();
+    if (consultMode !== 'Video Call' && (hours < 7 || hours >= 17)) {
+      Alert.alert('Outside Service Hours', 'Appointments are only available from 7:00 AM to 5:00 PM.');
+      return;
+    }
+    setTimeValue(selectedTime);
+    const formatted = selectedTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
+    setPreferredTimeValue(formatted);
+    setFieldError('time', '');
+  };
+
+  const startGcashPayment = async (useSharedFlow = sharedScheduleFlowEnabled) => {
+    let createdReservationRef = '';
     try {
       if (!selectedDate) {
         Alert.alert('Required', 'Please select a date first.');
@@ -3727,8 +3754,16 @@ export default function PatientServicesScreen() {
       autoFinalizePaymentRef.current = false;
       afterPaymentForceApprovedRef.current = false;
 
-      if (paymongoQrImageUrl && paymentReference) {
+      const showPaymentModal = async () => {
+        // iOS presents React Native modals as view controllers. Dismiss the
+        // booking modal fully before presenting the payment modal.
+        setBookingModalVisible(false);
+        await new Promise((resolve) => setTimeout(resolve, 350));
         setPaymentModalVisible(true);
+      };
+
+      if (paymongoQrImageUrl && paymentReference && (!useSharedFlow || sharedReservationRefRef.current)) {
+        await showPaymentModal();
         return;
       }
       if (paymongoQrImageUrl && !paymentReference) {
@@ -3740,7 +3775,49 @@ export default function PatientServicesScreen() {
       const reference = buildPaymentReference();
       setPaymentReference(reference);
       setPaymentConfirmed(false);
-      setPaymentModalVisible(true);
+
+      if (useSharedFlow) {
+        const reviewed = await new Promise((resolve) => {
+          Alert.alert(
+            'Review before payment',
+            'Please confirm the doctor, consultation type, date, and time before paying. Bookings cannot be cancelled in the app after payment. Contact the clinic for assistance.',
+            [
+              { text: 'Go back', style: 'cancel', onPress: () => resolve(false) },
+              { text: 'Continue to payment', onPress: () => resolve(true) },
+            ],
+            { cancelable: false },
+          );
+        });
+        if (!reviewed) {
+          setPaymentReference('');
+          return;
+        }
+
+        const doctorId = `${selectedDoctorDbId || selectedDoctorId || ''}`.trim();
+        const selectedTime = formatTimeForDb(timeValue).slice(0, 5);
+        const reserveResult = await apiFetchJsonLatestRef.current('/api/shared-doctor-booking/reservations', {
+          method: 'POST',
+          body: { doctorId, date: selectedDate, time: selectedTime, consultationType: 'video' },
+        });
+        if (reserveResult.status === 409) {
+          setPaymentReference('');
+          setPreferredTime('');
+          setFieldError('time', 'That time was just reserved. Please choose another available time.');
+          setBookingModalVisible(true);
+          fetchSharedAvailabilitySlots();
+          Alert.alert('Time no longer available', 'That time was just reserved. Please refresh availability and choose another time.');
+          return;
+        }
+        if (!reserveResult.ok || !reserveResult.json?.reservationRef) {
+          throw new Error(reserveResult.json?.message || reserveResult.text || 'Could not reserve this consultation time.');
+        }
+        createdReservationRef = `${reserveResult.json.reservationRef}`.trim();
+        setActiveSharedReservation(createdReservationRef);
+        setSharedReservationStatus(`${reserveResult.json.status || 'held'}`.toLowerCase());
+        setVideoHoldStatusText(`Your time is reserved until ${reserveResult.json.expiresAt || 'the reservation expires'}.`);
+      }
+
+      await showPaymentModal();
       setCheckingPayment(true);
       setPaymentStatusText('');
 
@@ -3756,6 +3833,13 @@ export default function PatientServicesScreen() {
           service_name: selectedSubService?.name || 'Consultation',
           requested_date: selectedDate,
           requested_time: formatTimeForDb(timeValue),
+          ...(useSharedFlow && createdReservationRef ? { reservationRef: createdReservationRef } : {}),
+          ...(useSharedFlow
+            ? {
+                doctor_id: `${selectedDoctorDbId || selectedDoctorId || ''}`.trim(),
+                doctor_name: `${selectedDoctorName || ''}`.trim(),
+              }
+            : {}),
           amount,
           consult_mode: 'Video Call',
           notes: getNotesValue().trim() || '',
@@ -3820,8 +3904,15 @@ export default function PatientServicesScreen() {
       setPaymentStatusText('');
       await Linking.openURL(checkoutUrl);
     } catch (e) {
+      if (createdReservationRef) {
+        await releaseSharedReservation(createdReservationRef);
+        setPaymentReference('');
+        setPaymongoQrImageUrl('');
+        setPaymongoCheckoutUrl('');
+        setBookingModalVisible(true);
+      }
       const msg = `${e?.message || e}`.toLowerCase();
-      if (msg.includes('invalid api key') || msg.includes('edge function returned a non-2xx status code')) {
+      if (!useSharedFlow && (msg.includes('invalid api key') || msg.includes('edge function returned a non-2xx status code'))) {
         const demoUrl = 'https://example.com/pascualinga-demo-payment';
         const fallbackReference = paymentReference || buildPaymentReference();
         setPaymentReference(fallbackReference);
@@ -3847,6 +3938,28 @@ export default function PatientServicesScreen() {
       await Linking.openURL(paymongoCheckoutUrl);
     } catch (e) {
       Alert.alert('Error', 'Failed to open checkout link.');
+    }
+  };
+
+  const dismissPaymentModal = async () => {
+    setPaymentApprovedVisible(false);
+    paymentFinalizeInFlightRef.current = false;
+    setPaymentModalVisible(false);
+    if (
+      sharedReservationRefRef.current &&
+      !paymentConfirmed &&
+      !['confirmed', 'payment_received_late'].includes(`${sharedReservationStatus || ''}`.toLowerCase())
+    ) {
+      await releaseSharedReservation();
+      setPaymongoQrImageUrl('');
+      setPaymongoCheckoutUrl('');
+      setPaymentReference('');
+      setPaymentStatusText('');
+      setVideoHoldStatusText('Unpaid reservation released. If you already paid, contact the clinic so they can check the payment.');
+    }
+    // Keep the entered booking details and let the patient resume checkout.
+    if (!paymentConfirmed) {
+      setTimeout(() => setBookingModalVisible(true), 350);
     }
   };
 
@@ -4006,6 +4119,21 @@ export default function PatientServicesScreen() {
       return;
     }
 
+    const paymentAlreadyCompleted = isVideoConsult && (paymentConfirmed || autoFinalizePaymentRef.current);
+    if (sharedScheduleFlowEnabled && !paymentAlreadyCompleted) {
+      const selectedTimeKey = formatTimeForDb(timeValue).slice(0, 5);
+      const slotStillListed = availableSlots.some((slot) =>
+        `${slot?.date || selectedDate}`.slice(0, 10) === selectedDate && `${slot?.value || ''}`.slice(0, 5) === selectedTimeKey,
+      );
+      if (!slotStillListed) {
+        setPreferredTime('');
+        setSlotFetchError('That time is no longer available. Please choose another available time.');
+        fetchSharedAvailabilitySlots();
+        Alert.alert('Schedule changed', 'That time is no longer available. Please choose another available time.');
+        return;
+      }
+    }
+
     {
       const items = cartCheckoutMode
         ? (Array.isArray(cartCheckoutItems) ? cartCheckoutItems : [])
@@ -4023,18 +4151,45 @@ export default function PatientServicesScreen() {
     }
 
     setIsBooking(true);
+    let sharedFlowEnabledForThisSubmission = sharedScheduleFlowEnabled;
     const performBooking = async () => {
       try {
         const email = await AsyncStorage.getItem('userEmail');
-        
-        // 0. Get patient ID from accounts table
-        const { data: userData, error: userError } = await supabase
-          .from('accounts')
-          .select('id, name')
-          .eq('email', email)
-          .single();
-        
-        if (userError) throw new Error('User not found in accounts');
+
+        let bookingConfig = null;
+        try {
+          bookingConfig = await apiFetchJsonLatestRef.current('/api/shared-doctor-booking/config');
+        } catch (_) {
+          bookingConfig = null;
+        }
+        if (bookingConfig?.ok) {
+          sharedFlowEnabledForThisSubmission =
+            (bookingConfig.json?.enabled === true && (isOnsiteConsult || isVideoConsult)) ||
+            !!sharedReservationRefRef.current;
+        } else if (sharedScheduleFlowEnabled || sharedReservationRefRef.current) {
+          // Never fall back to client-side writes for an active reservation.
+          sharedFlowEnabledForThisSubmission = true;
+        } else {
+          sharedFlowEnabledForThisSubmission = false;
+        }
+        setSharedScheduleFlowEnabled(sharedFlowEnabledForThisSubmission);
+
+        const paidVideoSharedFlow = isVideoConsult && (paymentConfirmed || autoFinalizePaymentRef.current);
+        if (sharedFlowEnabledForThisSubmission && !paidVideoSharedFlow) {
+          const selectedTimeKey = formatTimeForDb(timeValue).slice(0, 5);
+          const slotStillListed = availableSlots.some((slot) =>
+            `${slot?.date || selectedDate}`.slice(0, 10) === selectedDate && `${slot?.value || ''}`.slice(0, 5) === selectedTimeKey,
+          );
+          if (!slotStillListed) {
+            setIsBooking(false);
+            setPreferredTime('');
+          setTimeValue(new Date());
+            setSlotFetchError('That time is no longer available. Please choose another available time.');
+            fetchSharedAvailabilitySlots();
+            Alert.alert('Schedule changed', 'That time is no longer available. Please refresh availability and choose another time.');
+            return;
+          }
+        }
 
         if (isVideoConsult) {
           const paidNow = !!paymentReference && (paymentConfirmed || autoFinalizePaymentRef.current);
@@ -4043,10 +4198,107 @@ export default function PatientServicesScreen() {
             autoFinalizePaymentRef.current = false;
             afterPaymentForceApprovedRef.current = false;
             paymentFinalizeInFlightRef.current = false;
-            await startGcashPayment();
+            await startGcashPayment(sharedFlowEnabledForThisSubmission);
             return;
           }
         }
+
+        if (sharedFlowEnabledForThisSubmission && isVideoConsult) {
+          const reservationRef = `${sharedReservationRefRef.current || ''}`.trim();
+          if (!reservationRef) throw new Error('The booking reservation is missing. Please choose the time again.');
+          const statusRes = await apiFetchJsonLatestRef.current(
+            `/api/shared-doctor-booking/reservations/${encodeURIComponent(reservationRef)}`,
+          );
+          if (!statusRes.ok) throw new Error(statusRes.json?.message || 'Could not verify the booking status.');
+          const reservationStatus = `${statusRes.json?.status || ''}`.toLowerCase();
+          setSharedReservationStatus(reservationStatus);
+          setIsBooking(false);
+          if (reservationStatus === 'payment_received_late' && statusRes.json?.refundReviewRequired === true) {
+            setPaymentStatusText('Payment arrived after the reservation expired. The clinic is reviewing it; no appointment was created.');
+            setPaymentModalVisible(true);
+            Alert.alert('Payment under review', 'Your payment arrived after the reservation expired. The clinic will review it; no appointment was created automatically.');
+            return;
+          }
+          if (reservationStatus !== 'confirmed') {
+            setPaymentStatusText(
+              ['expired', 'released'].includes(reservationStatus)
+                ? 'This reservation expired before payment confirmation. Please choose another available time.'
+                : 'Payment is still being confirmed. Please check the reservation status again shortly.',
+            );
+            setPaymentModalVisible(true);
+            return;
+          }
+          setPaymentConfirmed(true);
+          setPaymentApprovedVisible(true);
+          setPaymentStatusText('Backend status: confirmed. Your video consultation is booked.');
+          setPaymentModalVisible(true);
+          return;
+        }
+
+        if (sharedFlowEnabledForThisSubmission && isOnsiteConsult) {
+          const doctorId = `${selectedDoctorDbId || selectedDoctorId || ''}`.trim();
+          const selectedTime = formatTimeForDb(timeValue).slice(0, 5);
+          const profileRes = await supabase
+            .from('accounts')
+            .select('id, phone')
+            .eq('email', `${email || ''}`.trim().toLowerCase())
+            .maybeSingle();
+          const serviceNames = (cartCheckoutMode ? cartCheckoutItems : [{ serviceName: selectedService?.name, subName: selectedSubService?.name }])
+            .map((item) => [item?.serviceName, item?.subName].filter(Boolean).join(': '))
+            .filter(Boolean);
+          const serviceLabel = serviceNames.join('; ') || `${selectedService?.name || 'Consultation'}: ${selectedSubService?.name || ''}`;
+          const referralDetails = [singleReferralUrl, singleReferralAi?.score ? `Referral verification score: ${singleReferralAi.score}` : '']
+            .filter(Boolean)
+            .join('\n');
+          const onsiteResult = await apiFetchJsonLatestRef.current('/api/appointments', {
+            method: 'POST',
+            body: {
+              firstName: patientFirstName.trim(),
+              lastName: patientLastName.trim(),
+              email,
+              phone: profileRes?.data?.phone || undefined,
+              patientId: profileRes?.data?.id || undefined,
+              appointmentDate: selectedDate,
+              appointmentTime: selectedTime,
+              doctorId,
+              preferredDoctor: selectedDoctorName || undefined,
+              consultationMode: 'onsite',
+              serviceType: serviceLabel,
+              mainConcern: getNotesValue().trim() || serviceLabel,
+              reason: `${serviceLabel}${getNotesValue().trim() ? ` — ${getNotesValue().trim()}` : ''}${referralDetails ? `\n${referralDetails}` : ''}`,
+              description: referralDetails || undefined,
+              symptoms: Array.isArray(selectedSymptoms) ? selectedSymptoms : [],
+              status: 'Pending',
+            },
+          });
+          if (onsiteResult.status === 409) {
+            setIsBooking(false);
+            setPreferredTime('');
+            setSlotFetchError('That time is no longer available. Please choose another slot.');
+            fetchSharedAvailabilitySlots();
+            Alert.alert('Time no longer available', 'That time was just taken. Please choose another available time.');
+            return;
+          }
+          if (!onsiteResult.ok) throw new Error(onsiteResult.json?.message || onsiteResult.text || 'Could not submit the onsite booking.');
+          const status = `${onsiteResult.json?.status || 'Pending'}`;
+          setSharedReservationStatus(status.toLowerCase());
+          setIsBooking(false);
+          setBookingModalVisible(false);
+          Alert.alert('Booking submitted', `Your onsite consultation request was submitted. Status: ${status}.`, [
+            { text: 'OK', onPress: closeBooking },
+          ]);
+          return;
+        }
+
+        // Resolve the account only after QR payment succeeds. This lookup is
+        // needed for booking insertion, not for displaying the QR checkout.
+        const { data: userData, error: userError } = await supabase
+          .from('accounts')
+          .select('id, name')
+          .eq('email', email)
+          .single();
+
+        if (userError) throw new Error('User not found in accounts');
 
         // Short-circuit: if video consult payment flow and booking already exists
         // (approved via payment webhook before this insert runs), treat as success
@@ -5076,7 +5328,17 @@ export default function PatientServicesScreen() {
   }, [checkPaymentAndFinalize, paymentModalVisible, paymentReference]);
 
   const closeBooking = () => {
+    if (
+      sharedReservationRefRef.current &&
+      !paymentConfirmed &&
+      !['confirmed', 'payment_received_late'].includes(`${sharedReservationStatus || ''}`.toLowerCase())
+    ) {
+      releaseSharedReservation();
+    }
+    setActiveSharedReservation('');
+    setSharedReservationStatus('');
     setBookingModalVisible(false);
+    setBookingConfigLoading(false);
     setBookingStep(0);
     setIsBooking(false);
     setReappointLock(false)
@@ -5484,15 +5746,15 @@ export default function PatientServicesScreen() {
           <Text style={styles.inputLabel}>Select Date *</Text>
           <View style={styles.calendarContainer}>
             <Calendar
-              current={selectedDate || (isOnsiteConsult ? `${calendarMonth}-01` : new Date().toISOString().split('T')[0])}
+              current={selectedDate || `${calendarMonth}-01`}
               onDayPress={(day) => {
                 console.log('Selected date:', day.dateString);
                 setSelectedDate(day.dateString);
+                setAvailableSlots([]);
                 setPreferredTime('');
                 setFieldError('time', '');
               }}
               onMonthChange={(m) => {
-                if (!isOnsiteConsult) return;
                 const yyyy = `${m?.year || ''}`.trim();
                 const mm = `${m?.month || ''}`.trim();
                 if (!yyyy || !mm) return;
@@ -5533,31 +5795,94 @@ export default function PatientServicesScreen() {
               style={styles.wizardCalendar}
             />
           </View>
-          <Text style={styles.inputLabel}>Preferred Time{consultMode === 'Video Call' ? '' : ' (7:00 AM - 5:00 PM)'} *</Text>
-          {!selectedDate ? (
+          <Text style={styles.inputLabel}>
+            {sharedScheduleFlowEnabled ? 'Available Times *' : `Preferred Time${consultMode === 'Video Call' ? '' : ' (7:00 AM - 5:00 PM)'} *`}
+          </Text>
+          {bookingConfigLoading ? (
+            <View style={{ paddingVertical: 18, alignItems: 'center' }}>
+              <ActivityIndicator size="small" color="#DA7705" />
+            </View>
+          ) : !sharedScheduleFlowEnabled ? (
+            <>
+              {!selectedDate ? (
+                <Text style={styles.errorText}>Please select a date first.</Text>
+              ) : (
+                <>
+                  <TouchableOpacity
+                    style={[styles.pickerButton, fieldTouched.time && fieldErrors.time ? styles.inputError : null]}
+                    onPress={() => setShowTimePicker(true)}
+                    activeOpacity={0.8}
+                  >
+                    <Feather name="clock" size={16} color="#666" />
+                    <Text style={[styles.pickerButtonText, !preferredTime && { color: '#aaa', fontWeight: '500' }]}>
+                      {preferredTime || 'Select Preferred Time'}
+                    </Text>
+                  </TouchableOpacity>
+                  {fieldTouched.time && !!fieldErrors.time && <Text style={styles.errorText}>{fieldErrors.time}</Text>}
+                  {showTimePicker && (
+                    Platform.OS === 'ios' ? (
+                      <View style={{ height: 216, width: '100%', marginTop: 8, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', backgroundColor: '#fff', borderRadius: 12 }}>
+                        <DateTimePicker
+                          value={timeValue}
+                          mode="time"
+                          display="spinner"
+                          themeVariant="light"
+                          textColor="#334155"
+                          style={{ width: '100%', height: 216 }}
+                          onChange={onTimeChange}
+                        />
+                      </View>
+                    ) : (
+                      <DateTimePicker value={timeValue} mode="time" is24Hour={false} display="clock" onChange={onTimeChange} />
+                    )
+                  )}
+                </>
+              )}
+            </>
+          ) : !selectedDate ? (
             <Text style={styles.errorText}>Please select a date first.</Text>
+          ) : loadingSlots ? (
+            <View style={{ paddingVertical: 18, alignItems: 'center' }}>
+              <ActivityIndicator size="small" color="#DA7705" />
+              <Text style={{ color: '#64748b', marginTop: 8 }}>Loading the doctor’s available times…</Text>
+            </View>
+          ) : slotFetchError ? (
+            <Text style={styles.errorText}>{slotFetchError}</Text>
+          ) : availableSlots.length === 0 ? (
+            <Text style={{ color: '#64748b', fontSize: 13, paddingVertical: 10 }}>
+              No available times for this doctor on the selected date. Please choose another date.
+            </Text>
           ) : (
             <>
-              <TouchableOpacity
-                style={[styles.pickerButton, fieldTouched.time && fieldErrors.time ? styles.inputError : null]}
-                onPress={() => setShowTimePicker(true)}
-                activeOpacity={0.8}
-              >
-                <Feather name="clock" size={16} color="#666" />
-                <Text style={[styles.pickerButtonText, !preferredTime && { color: '#aaa', fontWeight: '500' }]}>
-                  {preferredTime || 'Select Preferred Time'}
-                </Text>
-              </TouchableOpacity>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 4 }}>
+                {availableSlots.map((slot) => {
+                  const selected = formatTimeForDb(timeValue).slice(0, 5) === `${slot.value || ''}`.slice(0, 5);
+                  return (
+                    <TouchableOpacity
+                      key={`${slot.date || selectedDate}-${slot.value}`}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      onPress={() => selectAvailableDoctorSlot(slot)}
+                      activeOpacity={0.82}
+                      style={{
+                        minWidth: 92,
+                        paddingVertical: 11,
+                        paddingHorizontal: 14,
+                        borderRadius: 12,
+                        alignItems: 'center',
+                        borderWidth: 1,
+                        borderColor: selected ? '#DA7705' : '#e2e8f0',
+                        backgroundColor: selected ? '#fff4e5' : '#fff',
+                      }}
+                    >
+                      <Text style={{ color: selected ? '#b85f00' : '#334155', fontWeight: '700' }}>
+                        {slot.label || formatTimeToAmPm(slot.value)}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
               {fieldTouched.time && !!fieldErrors.time && <Text style={styles.errorText}>{fieldErrors.time}</Text>}
-              {showTimePicker && (
-                <DateTimePicker
-                  value={timeValue}
-                  mode="time"
-                  is24Hour={false}
-                  display={Platform.OS === 'android' ? 'clock' : 'spinner'}
-                  onChange={onTimeChange}
-                />
-              )}
             </>
           )}
 
@@ -6382,9 +6707,7 @@ export default function PatientServicesScreen() {
         transparent={true}
         visible={paymentModalVisible}
         onRequestClose={() => {
-          setPaymentApprovedVisible(false);
-          paymentFinalizeInFlightRef.current = false;
-          setPaymentModalVisible(false);
+          dismissPaymentModal();
         }}
       >
         <View style={styles.paymentOverlay}>
@@ -6396,9 +6719,7 @@ export default function PatientServicesScreen() {
               </View>
               <TouchableOpacity
                 onPress={() => {
-                  setPaymentApprovedVisible(false);
-                  paymentFinalizeInFlightRef.current = false;
-                  setPaymentModalVisible(false);
+                  dismissPaymentModal();
                 }}
                 style={styles.closeIcon}
               >
@@ -6409,6 +6730,12 @@ export default function PatientServicesScreen() {
             <View style={styles.bookingSummary}>
               <Text style={styles.summaryLabel}>Reference</Text>
               <Text style={styles.summaryValue}>{paymentReference || '—'}</Text>
+              {!!sharedReservationRef && (
+                <>
+                  <Text style={[styles.summaryLabel, { marginTop: 8 }]}>Reservation status</Text>
+                  <Text style={styles.summaryValue}>{sharedReservationStatus || 'held'}</Text>
+                </>
+              )}
               <View style={styles.summaryRow}>
                 <Text style={styles.summaryLabel}>Amount</Text>
                 <Text style={styles.summaryInlineValue}>
@@ -6476,7 +6803,7 @@ export default function PatientServicesScreen() {
                 <View style={styles.paymentActions}>
                   <TouchableOpacity
                     style={styles.paymentCancel}
-                    onPress={() => setPaymentModalVisible(false)}
+                    onPress={dismissPaymentModal}
                     disabled={checkingPayment || checkingPaymentNow}
                   >
                     <Text style={styles.cancelText}>Close</Text>
