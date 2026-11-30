@@ -3727,8 +3727,16 @@ export default function PatientServicesScreen() {
       autoFinalizePaymentRef.current = false;
       afterPaymentForceApprovedRef.current = false;
 
-      if (paymongoQrImageUrl && paymentReference) {
+      const showPaymentModal = async () => {
+        // iOS presents React Native modals as view controllers. Dismiss the
+        // booking modal fully before presenting the payment modal.
+        setBookingModalVisible(false);
+        await new Promise((resolve) => setTimeout(resolve, 350));
         setPaymentModalVisible(true);
+      };
+
+      if (paymongoQrImageUrl && paymentReference) {
+        await showPaymentModal();
         return;
       }
       if (paymongoQrImageUrl && !paymentReference) {
@@ -3740,7 +3748,7 @@ export default function PatientServicesScreen() {
       const reference = buildPaymentReference();
       setPaymentReference(reference);
       setPaymentConfirmed(false);
-      setPaymentModalVisible(true);
+      await showPaymentModal();
       setCheckingPayment(true);
       setPaymentStatusText('');
 
