@@ -1820,7 +1820,7 @@ export default function PatientSchedule() {
       </Modal>
 
       {nextVideoToday && (
-        <View style={[localStyles.card, { marginHorizontal: 20, marginTop: 10, borderLeftWidth: 6, borderLeftColor: '#0077B6' }]}>
+        <View style={localStyles.upcomingVideoCard}>
           {(() => {
             const statusKey = normalizeText(nextVideoToday.status);
             const joinAllowed = statusKey === 'confirmed' || statusKey === 'approved';
@@ -1938,8 +1938,9 @@ export default function PatientSchedule() {
         keyExtractor={(item) => item.id}
         ListHeaderComponent={
           <>
-            <View style={PatientHomepageStyles.calendarWrapper}>
-              <Text style={{ alignSelf: "center", fontSize: 20, fontWeight: "bold", marginTop: 10, color: '#333' }}>Consultation Calendar</Text>
+            <View style={[PatientHomepageStyles.calendarWrapper, localStyles.scheduleCalendarCard]}>
+              <Text style={localStyles.calendarTitle}>Consultation calendar</Text>
+              <Text style={localStyles.calendarSubtitle}>Choose a date to view your appointments</Text>
               <Calendar
                 current={selectedDate}
                 onDayPress={(day) => setSelectedDate(day.dateString)}
@@ -1973,7 +1974,10 @@ export default function PatientSchedule() {
             
             <View style={localStyles.sectionHeader}>
               <Text style={localStyles.sectionTitle}>My Appointments</Text>
-              <MaterialCommunityIcons name="video-account" size={22} color="#0077B6" />
+              <View style={localStyles.appointmentCount}>
+                <MaterialCommunityIcons name="calendar-check-outline" size={15} color="#9a4d00" />
+                <Text style={localStyles.appointmentCountText}>{appointmentsForDay.length}</Text>
+              </View>
             </View>
           </>
         }
@@ -1991,6 +1995,63 @@ export default function PatientSchedule() {
 }
 
 const localStyles = StyleSheet.create({
+  upcomingVideoCard: {
+    marginHorizontal: 18,
+    marginTop: 10,
+    padding: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#dbeafe',
+    borderLeftWidth: 4,
+    borderLeftColor: '#0284c7',
+    backgroundColor: '#fff',
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    elevation: 2,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+  },
+  scheduleCalendarCard: {
+    marginHorizontal: 16,
+    marginTop: 12,
+    marginBottom: 2,
+    paddingTop: 14,
+    paddingHorizontal: 8,
+    paddingBottom: 4,
+    borderWidth: 1,
+    borderColor: '#f1f5f9',
+  },
+  calendarTitle: {
+    alignSelf: 'center',
+    color: '#1e293b',
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  calendarSubtitle: {
+    alignSelf: 'center',
+    marginTop: 3,
+    marginBottom: 4,
+    color: '#64748b',
+    fontSize: 12,
+  },
+  appointmentCount: {
+    minWidth: 30,
+    height: 28,
+    paddingHorizontal: 8,
+    borderRadius: 14,
+    backgroundColor: '#fff7ed',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  appointmentCountText: {
+    color: '#9a4d00',
+    fontSize: 12,
+    fontWeight: '800',
+  },
   card: {
     backgroundColor: '#fff',
     marginHorizontal: 20,
