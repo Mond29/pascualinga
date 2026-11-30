@@ -4,16 +4,29 @@ const GetStartedStyles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#F8FAFC',
-    paddingHorizontal: 24,
-    paddingTop: 18,
-    paddingBottom: 90,
+    paddingHorizontal: 20,
+    paddingTop: 4,
+    paddingBottom: 8,
   },
 
   headerRow: {
     alignItems: 'flex-end',
+    justifyContent: 'center',
+    minHeight: 44,
     paddingHorizontal: 2,
-    paddingTop: 6,
-    paddingBottom: 12,
+    paddingBottom: 8,
+  },
+
+  skipButton: {
+    minWidth: 64,
+    minHeight: 36,
+    paddingHorizontal: 12,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#FED7AA',
   },
 
   skipText: {
@@ -24,9 +37,11 @@ const GetStartedStyles = StyleSheet.create({
 
   card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 30,
-    paddingHorizontal: 22,
-    paddingVertical: 22,
+    borderRadius: 26,
+    minHeight: 430,
+    paddingHorizontal: 20,
+    paddingVertical: 20,
+    justifyContent: 'flex-start',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.08,
@@ -36,12 +51,12 @@ const GetStartedStyles = StyleSheet.create({
 
   logoContainer: {
     alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: 8,
   },
 
   image: {
-    width: 220,
-    height: 220,
+    width: 190,
+    height: 190,
     resizeMode: 'contain',
   },
 
@@ -62,13 +77,13 @@ const GetStartedStyles = StyleSheet.create({
   },
 
   bulletList: {
-    marginTop: 16,
-    gap: 10,
+    marginTop: 14,
+    gap: 8,
   },
 
   bulletRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
   },
 
   bulletDot: {
@@ -77,22 +92,23 @@ const GetStartedStyles = StyleSheet.create({
     borderRadius: 4,
     backgroundColor: '#DA7705',
     marginRight: 10,
+    marginTop: 6,
   },
 
   bulletText: {
     flex: 1,
     color: '#334155',
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '600',
   },
 
   button: {
     backgroundColor: '#DA7705',
-    height: 56,
-    borderRadius: 16,
+    height: 54,
+    borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 18,
+    marginTop: 16,
     shadowColor: '#DA7705',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.25,

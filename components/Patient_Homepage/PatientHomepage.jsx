@@ -547,7 +547,7 @@ export default function PatientHomepage({ navigation }) {
         ListHeaderComponent={
           <>
             {/* VERSE OF THE DAY */}
-            <View style={PatientHomepageStyles.votdWrapper}>
+            <View style={[PatientHomepageStyles.votdWrapper, styles.verseCard]}>
               <Text style={PatientHomepageStyles.votd}>Verse of the Day</Text>
               <Text style={PatientHomepageStyles.subVotd}>{verse.ref}</Text>
               <Text style={PatientHomepageStyles.subGreeting}>
@@ -571,32 +571,24 @@ export default function PatientHomepage({ navigation }) {
                 <Text style={styles.seeAll}>Update</Text>
               </TouchableOpacity>
             </View>
-            <ScrollView 
-              horizontal 
-              showsHorizontalScrollIndicator={false} 
-              contentContainerStyle={styles.vitalsScroll}
-            >
-              <TouchableOpacity style={[styles.vitalCard, { backgroundColor: '#fff1f2' }]} onPress={openVitalsModal}>
-                <FontAwesome5 name="heartbeat" size={18} color="#e11d48" />
-                <Text style={styles.vitalValue}>{vitals.heartRate}</Text>
-                <Text style={styles.vitalLabel}>bpm</Text>
+            <View style={styles.vitalsGrid}>
+              <TouchableOpacity style={[styles.vitalCard, { backgroundColor: '#fff1f2' }]} onPress={openVitalsModal} activeOpacity={0.82}>
+                <View style={[styles.vitalIconWrap, { backgroundColor: '#ffe4e6' }]}><FontAwesome5 name="heartbeat" size={16} color="#e11d48" /></View>
+                <View style={styles.vitalInfo}><Text style={styles.vitalValue}>{vitals.heartRate || '—'}</Text><Text style={styles.vitalLabel}>Heart rate (bpm)</Text></View>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.vitalCard, { backgroundColor: '#f0fdf4' }]} onPress={openVitalsModal}>
-                <FontAwesome5 name="weight" size={18} color="#16a34a" />
-                <Text style={styles.vitalValue}>{vitals.weight}</Text>
-                <Text style={styles.vitalLabel}>kg</Text>
+              <TouchableOpacity style={[styles.vitalCard, { backgroundColor: '#f0fdf4' }]} onPress={openVitalsModal} activeOpacity={0.82}>
+                <View style={[styles.vitalIconWrap, { backgroundColor: '#dcfce7' }]}><FontAwesome5 name="weight" size={16} color="#16a34a" /></View>
+                <View style={styles.vitalInfo}><Text style={styles.vitalValue}>{vitals.weight || '—'}</Text><Text style={styles.vitalLabel}>Weight (kg)</Text></View>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.vitalCard, { backgroundColor: '#eff6ff' }]} onPress={openVitalsModal}>
-                <FontAwesome5 name="tint" size={18} color="#2563eb" />
-                <Text style={styles.vitalValue}>{vitals.bloodType}</Text>
-                <Text style={styles.vitalLabel}>Blood</Text>
+              <TouchableOpacity style={[styles.vitalCard, { backgroundColor: '#eff6ff' }]} onPress={openVitalsModal} activeOpacity={0.82}>
+                <View style={[styles.vitalIconWrap, { backgroundColor: '#dbeafe' }]}><FontAwesome5 name="tint" size={16} color="#2563eb" /></View>
+                <View style={styles.vitalInfo}><Text style={styles.vitalValue}>{vitals.bloodType || '—'}</Text><Text style={styles.vitalLabel}>Blood type</Text></View>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.vitalCard, { backgroundColor: '#faf5ff' }]} onPress={openVitalsModal}>
-                <FontAwesome5 name="thermometer-half" size={18} color="#9333ea" />
-                <Text style={styles.vitalValue}>{vitals.temperature}</Text>
-                <Text style={styles.vitalLabel}>Temp</Text>
+              <TouchableOpacity style={[styles.vitalCard, { backgroundColor: '#faf5ff' }]} onPress={openVitalsModal} activeOpacity={0.82}>
+                <View style={[styles.vitalIconWrap, { backgroundColor: '#f3e8ff' }]}><FontAwesome5 name="thermometer-half" size={16} color="#9333ea" /></View>
+                <View style={styles.vitalInfo}><Text style={styles.vitalValue}>{vitals.temperature || '—'}</Text><Text style={styles.vitalLabel}>Temperature</Text></View>
               </TouchableOpacity>
-            </ScrollView>
+            </View>
             {!!vitals.updatedAt && (
               <Text style={styles.vitalsUpdatedText}>
                 Last updated: {new Date(vitals.updatedAt).toLocaleString()}
@@ -620,7 +612,7 @@ export default function PatientHomepage({ navigation }) {
               </TouchableOpacity>
             </View>
 
-            <View style={styles.sectionHeader}>
+            <View style={[styles.sectionHeader, styles.appointmentsSectionHeader]}>
               <Text style={PatientHomepageStyles.sectionTitle}>Upcoming Appointments</Text>
               <TouchableOpacity onPress={() => navigation.navigate('Schedule')}>
                 <Text style={styles.seeAll}>See All</Text>
@@ -690,6 +682,16 @@ export default function PatientHomepage({ navigation }) {
               }
             }
           }
+          const dateLabel = (() => {
+            if (!cleanDate) return 'Date to be confirmed';
+            const parts = cleanDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+            const date = parts
+              ? new Date(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]))
+              : new Date(cleanDate);
+            return Number.isNaN(date.getTime())
+              ? cleanDate
+              : date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+          })();
           return (
           <TouchableOpacity style={PatientHomepageStyles.appointmentCard} onPress={() => navigation.navigate('Schedule', cleanDate ? { initialDate: cleanDate } : undefined)}>
             {(() => {
@@ -705,7 +707,7 @@ export default function PatientHomepage({ navigation }) {
                   const ap = hh >= 12 ? 'PM' : 'AM';
                   hh = hh % 12;
                   if (hh === 0) hh = 12;
-                  return `${hh.toString().padStart(2, '0')}:${mm} ${ap}`;
+                  return `${hh}:${mm} ${ap}`;
                 }
                 const m2 = t.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
                 if (m2) {
@@ -715,7 +717,7 @@ export default function PatientHomepage({ navigation }) {
                   if (Number.isNaN(hh)) return t;
                   hh = hh % 12;
                   if (hh === 0) hh = 12;
-                  return `${hh.toString().padStart(2, '0')}:${mm} ${ap}`;
+                  return `${hh}:${mm} ${ap}`;
                 }
                 return t;
               };
@@ -724,24 +726,32 @@ export default function PatientHomepage({ navigation }) {
               const isPendingAssignment = assignmentKey === 'pending_assignment' || item.status === 'Pending Assignment';
               const from = `${item?.requestedTimeFrom || ''}`.trim();
               const to = `${item?.requestedTimeTo || ''}`.trim();
-              const range = from && to ? `${formatTimeDisplay(from)}–${formatTimeDisplay(to)}` : '';
-              const timeLine = isPendingAssignment && range ? `${item.date} • ${range}` : `${item.time} • ${item.date}`;
-              const statusColor =
-                item.status === 'Confirmed' || item.status === 'Completed' || item.status === 'Approved' ? '#22c55e' : '#DA7705';
+              const range = from && to ? `${formatTimeDisplay(from)} – ${formatTimeDisplay(to)}` : '';
+              const displayTime = isPendingAssignment && range ? range : formatTimeDisplay(item.time) || 'Time to be confirmed';
+              const isApproved = ['Confirmed', 'Completed', 'Approved'].includes(item.status);
+              const statusColor = isApproved ? '#15803d' : isPendingAssignment ? '#475569' : '#b45309';
+              const statusBackground = isApproved ? '#ecfdf3' : isPendingAssignment ? '#f1f5f9' : '#fff7ed';
 
               return (
                 <>
                   <View style={[PatientHomepageStyles.timeIndicator, {backgroundColor: '#DA7705'}]} />
                   <View style={{ flex: 1 }}>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                      <Text style={[PatientHomepageStyles.timeText, { flex: 1 }]}>{timeLine}</Text>
-                      <Text style={[styles.statusTag, { color: statusColor }]}>
-                        {item.status}
-                      </Text>
+                    <View style={styles.appointmentCardHeader}>
+                      <View style={styles.appointmentTimeRow}>
+                        <Feather name="clock" size={14} color="#c96b00" />
+                        <Text style={styles.appointmentTime}>{displayTime}</Text>
+                      </View>
+                      <View style={[styles.statusPill, { backgroundColor: statusBackground }]}>
+                        <Text style={[styles.statusTag, { color: statusColor }]}>{item.status}</Text>
+                      </View>
+                    </View>
+                    <View style={styles.appointmentDateRow}>
+                      <Feather name="calendar" size={13} color="#64748b" />
+                      <Text style={styles.appointmentDate}>{dateLabel}</Text>
                     </View>
                     <Text style={PatientHomepageStyles.patientName}>{item.type}</Text>
                     {isPendingAssignment ? (
-                      <Text style={PatientHomepageStyles.timeText}>
+                      <Text style={styles.pendingAppointmentNote}>
                         Waiting for the secretary to assign an available doctor.
                       </Text>
                     ) : null}
@@ -869,12 +879,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#f3f4f6',
-    marginHorizontal: 20,
-    paddingHorizontal: 15,
-    borderRadius: 15,
-    height: 45,
-    marginTop: 5,
-    marginBottom: 10,
+    marginLeft: 16,
+    marginRight: 80,
+    paddingHorizontal: 12,
+    borderRadius: 13,
+    height: 44,
+    marginTop: 4,
+    marginBottom: 9,
+    borderWidth: 1,
+    borderColor: '#e9edf2',
   },
   searchInput: {
     flex: 1,
@@ -929,48 +942,85 @@ const styles = StyleSheet.create({
   medTime: { fontSize: 12, color: '#888' },
   tipCard: {
     flexDirection: 'row',
-    backgroundColor: '#DA7705', 
-    marginHorizontal: 20,
-    padding: 15,
-    borderRadius: 20,
+    backgroundColor: '#c96b00',
+    marginHorizontal: 16,
+    padding: 14,
+    borderRadius: 16,
     alignItems: 'center', 
-    marginTop: 20,
+    marginTop: 12,
+    elevation: 2,
+    shadowColor: '#7c2d12',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.12,
+    shadowRadius: 5,
   },
   tipTextContainer: { flex: 1, paddingRight: 10 },
   tipTitle: { color: '#fff', fontWeight: 'bold', fontSize: 15, marginBottom: 2 },
   tipContent: { color: '#fff', fontSize: 12, lineHeight: 16, opacity: 0.9 },
-  vitalsScroll: {
-    paddingLeft: 20,
-    paddingRight: 10, 
-    paddingBottom: 5,
+  verseCard: {
+    marginHorizontal: 16,
+    marginTop: 8,
+    marginBottom: 10,
+    padding: 14,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#ffedd5',
+    backgroundColor: '#fff',
+    elevation: 2,
+    shadowOpacity: 0.04,
+  },
+  vitalsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingBottom: 2,
   },
   vitalCard: {
-    width: 90, 
-    height: 100,
-    borderRadius: 20,
-    marginRight: 12,
-    justifyContent: 'center',
-    alignItems: 'center', 
+    width: '48%',
+    minHeight: 72,
+    borderRadius: 15,
+    marginBottom: 9,
+    paddingHorizontal: 10,
+    flexDirection: 'row',
+    justifyContent: 'flex-start',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(148,163,184,0.12)',
     elevation: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 4,
+  },
+  vitalIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 9,
+    flexShrink: 0,
+  },
+  vitalInfo: {
+    flex: 1,
+    minWidth: 0,
   },
   vitalValue: {
-    fontSize: 20, 
-    fontWeight: 'bold',
-    color: '#333',
-    marginTop: 8,
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#1e293b',
   },
   vitalLabel: {
-    fontSize: 11,
-    color: '#666',
+    marginTop: 2,
+    fontSize: 10,
+    color: '#64748b',
     fontWeight: '600',
   },
   vitalsUpdatedText: {
-    marginLeft: 20,
-    marginTop: 4,
+    marginHorizontal: 18,
+    marginTop: 1,
+    marginBottom: 2,
     fontSize: 11,
     color: '#888',
     fontWeight: '600',
@@ -1061,43 +1111,56 @@ const styles = StyleSheet.create({
   },
   actionGridCenter: {
     flexDirection: 'row',
-    justifyContent: 'center',
-    gap: 0,
-    paddingHorizontal: 20,
-    marginVertical: 25,
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 16,
+    marginTop: 8,
+    marginBottom: 14,
   },
   actionCard: {
     alignItems: 'center',
     width: '22%',
   },
   actionCardWide: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
     alignItems: 'center',
-    width: 120,
+    justifyContent: 'center',
+    gap: 9,
+    paddingVertical: 8,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    backgroundColor: '#fff',
   },
   iconCircle: {
-    width: 52,
-    height: 52,
-    borderRadius: 14,
+    width: 40,
+    height: 40,
+    borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 6, 
-    elevation: 3,
+    marginBottom: 0,
+    elevation: 0,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.1,
     shadowRadius: 3,
   },
   actionLabel: {
-    fontSize: 12, 
-    fontWeight: '700',
-    color: '#444',
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#334155',
   },
   sectionHeader: {
     flexDirection: 'row', 
     justifyContent: 'space-between', 
     alignItems: 'center', 
-    paddingHorizontal: 20,
-    marginBottom: 10
+    paddingHorizontal: 18,
+    marginBottom: 9,
+  },
+  appointmentsSectionHeader: {
+    marginTop: 2,
   },
   seeAll: {
     color: '#DA7705', 
@@ -1105,7 +1168,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   filterScroll: {
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
     paddingBottom: 15,
     gap: 10,
   },
@@ -1162,13 +1225,54 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#444',
   },
+  appointmentCardHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  appointmentTimeRow: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  appointmentTime: {
+    color: '#c96b00',
+    fontSize: 15,
+    fontWeight: '800',
+    flexShrink: 1,
+  },
+  appointmentDateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 6,
+  },
+  appointmentDate: {
+    color: '#64748b',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  statusPill: {
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    flexShrink: 0,
+  },
   statusTag: {
-    fontSize: 11, 
+    fontSize: 9,
     fontWeight: 'bold',
     textTransform: 'uppercase',
     textAlign: 'right',
     flexShrink: 0,
-    marginLeft: 10,
+  },
+  pendingAppointmentNote: {
+    color: '#64748b',
+    fontSize: 11,
+    lineHeight: 15,
+    marginTop: 5,
   },
   primaryActionsRow: {
     paddingHorizontal: 20,

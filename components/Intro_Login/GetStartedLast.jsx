@@ -1,4 +1,5 @@
 import { View, Text, Image, TouchableOpacity } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import React from 'react';
 import GetStartedLastStyles from '../../styles/GetStartedLastStyles';
 import PaginationDots from '../PaginationDots';
@@ -6,9 +7,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export default function GetStartedLast({ navigation }) {
   return (
-    <View style={GetStartedLastStyles.container}>
+    <SafeAreaView style={GetStartedLastStyles.container} edges={['top', 'bottom']}>
       <View style={GetStartedLastStyles.headerRow}>
         <TouchableOpacity
+          style={GetStartedLastStyles.skipButton}
           activeOpacity={0.85}
           onPress={async () => {
             try {
@@ -61,6 +63,6 @@ export default function GetStartedLast({ navigation }) {
       </TouchableOpacity>
 
       <PaginationDots index={2} />
-    </View>
+    </SafeAreaView>
   );
 }

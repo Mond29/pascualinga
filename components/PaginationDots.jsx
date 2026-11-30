@@ -46,7 +46,8 @@ const styles = StyleSheet.create({
   container: {
     position: 'absolute',
     bottom: 30,
-    width: '100%',
+    left: 0,
+    right: 0,
     alignItems: 'center', // ✅ centers dotsRow perfectly
   },
 
@@ -54,6 +55,7 @@ const styles = StyleSheet.create({
     width: TOTAL_WIDTH, // ✅ THIS IS THE KEY FIX
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
   },
 
   dot: {
@@ -61,7 +63,6 @@ const styles = StyleSheet.create({
     height: DOT_SIZE,
     borderRadius: DOT_SIZE / 2,
     backgroundColor: '#E0C4A8',
-    marginRight: DOT_SPACING,
   },
 
   activeDot: {
