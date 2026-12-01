@@ -5564,6 +5564,34 @@ export default function PatientServicesScreen() {
                 </Text>
               </TouchableOpacity>
               {fieldTouched.time && !!fieldErrors.time && <Text style={styles.errorText}>{fieldErrors.time}</Text>}
+              {showTimePicker && Platform.OS === 'ios' && (
+                <View style={styles.inlineTimePickerCard}>
+                  <View style={styles.timePickerHeader}>
+                    <TouchableOpacity onPress={() => setShowTimePicker(false)} hitSlop={8}>
+                      <Text style={styles.timePickerCancel}>Cancel</Text>
+                    </TouchableOpacity>
+                    <Text style={styles.timePickerTitle}>Select time</Text>
+                    <TouchableOpacity
+                      onPress={() => {
+                        if (applySelectedTime(timePickerDraft)) setShowTimePicker(false);
+                      }}
+                      hitSlop={8}
+                    >
+                      <Text style={styles.timePickerDone}>Done</Text>
+                    </TouchableOpacity>
+                  </View>
+                  <DateTimePicker
+                    value={timePickerDraft}
+                    mode="time"
+                    is24Hour={false}
+                    display="spinner"
+                    themeVariant="light"
+                    textColor="#1f2937"
+                    onChange={onTimeChange}
+                    style={styles.timePickerControl}
+                  />
+                </View>
+              )}
             </>
           )}
 
@@ -6393,41 +6421,6 @@ export default function PatientServicesScreen() {
         />
       )}
 
-      <Modal
-        animationType="fade"
-        transparent
-        visible={showTimePicker && Platform.OS === 'ios'}
-        onRequestClose={() => setShowTimePicker(false)}
-      >
-        <View style={styles.paymentOverlay}>
-          <View style={styles.timePickerCard}>
-            <View style={styles.timePickerHeader}>
-              <TouchableOpacity onPress={() => setShowTimePicker(false)} hitSlop={8}>
-                <Text style={styles.timePickerCancel}>Cancel</Text>
-              </TouchableOpacity>
-              <Text style={styles.timePickerTitle}>Select time</Text>
-              <TouchableOpacity
-                onPress={() => {
-                  if (applySelectedTime(timePickerDraft)) setShowTimePicker(false);
-                }}
-                hitSlop={8}
-              >
-                <Text style={styles.timePickerDone}>Done</Text>
-              </TouchableOpacity>
-            </View>
-            <DateTimePicker
-              value={timePickerDraft}
-              mode="time"
-              is24Hour={false}
-              display="spinner"
-              themeVariant="light"
-              textColor="#1f2937"
-              onChange={onTimeChange}
-              style={styles.timePickerControl}
-            />
-          </View>
-        </View>
-      </Modal>
 
       <Modal
         animationType="slide"
@@ -7223,7 +7216,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: 20,
   },
-  timePickerCard: {
+  inlineTimePickerCard: {
     backgroundColor: '#fff',
     borderRadius: 20,
     paddingHorizontal: 18,
