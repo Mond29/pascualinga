@@ -312,6 +312,12 @@ serve(async (req) => {
       demo_mode: demoMode,
     })
   } catch (e) {
-    return json({ error: `${e?.message || e}` }, { status: 400 })
+    const errorMessage = `${e?.message || e}`.slice(0, 1000)
+    const requestId = crypto.randomUUID()
+    console.error('[paymongo-create-checkout] request failed', {
+      request_id: requestId,
+      error: errorMessage.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted-email]'),
+    })
+    return json({ error: errorMessage, request_id: requestId }, { status: 400 })
   }
 })

@@ -3783,29 +3783,36 @@ export default function PatientServicesScreen() {
 
       if (data?.error) throw new Error(`${data.error}`);
       if (error) {
-        if (error?.context?.json) {
+        let responseMessage = '';
+        let responseStatus = error?.context?.status;
+        const context = error?.context;
+
+        if (context && typeof context.clone === 'function') {
           try {
-            const parsed = await error.context.clone().json();
-            const msg = parsed?.error || parsed?.message;
-            if (msg) throw new Error(`${msg}`);
-          } catch (_) {}
+            const response = context.clone();
+            responseStatus = response.status || responseStatus;
+            const contentType = response.headers?.get('content-type') || '';
+            if (contentType.includes('application/json')) {
+              const parsed = await response.json();
+              responseMessage = parsed?.error || parsed?.message || parsed?.errors?.[0]?.detail || '';
+            } else {
+              responseMessage = `${await response.text() || ''}`.trim();
+            }
+          } catch (_) {
+            // Fall back to the SDK error below when the response body is unavailable.
+          }
+        } else if (context?.body) {
           try {
-            const text = await error.context.clone().text();
-            const msg = `${text || ''}`.trim();
-            if (msg) throw new Error(msg);
-          } catch (_) {}
-        } else {
-          const ctxBody = error?.context?.body;
-          if (ctxBody) {
-            try {
-              const parsed = typeof ctxBody === 'string' ? JSON.parse(ctxBody) : ctxBody;
-              const msg = parsed?.error || parsed?.message;
-              if (msg) throw new Error(`${msg}`);
-            } catch (_) {}
+            const parsed = typeof context.body === 'string' ? JSON.parse(context.body) : context.body;
+            responseMessage = parsed?.error || parsed?.message || parsed?.errors?.[0]?.detail || '';
+          } catch (_) {
+            responseMessage = `${context.body}`.trim();
           }
         }
-        const fallbackMsg = `${error?.message || error}`.trim() || 'Edge Function error.'
-        throw new Error(fallbackMsg)
+
+        const sdkMessage = `${error?.message || error}`.trim();
+        const statusLabel = responseStatus ? ` (HTTP ${responseStatus})` : '';
+        throw new Error(`${responseMessage || sdkMessage || 'Payment service request failed.'}${responseMessage ? statusLabel : ''}`);
       }
       setPaymentReference(data.reference || reference);
       setPaymentConfirmed(false);
@@ -3828,22 +3835,8 @@ export default function PatientServicesScreen() {
       setPaymentStatusText('');
       await Linking.openURL(checkoutUrl);
     } catch (e) {
-      const msg = `${e?.message || e}`.toLowerCase();
-      if (msg.includes('invalid api key') || msg.includes('edge function returned a non-2xx status code')) {
-        const demoUrl = 'https://example.com/pascualinga-demo-payment';
-        const fallbackReference = paymentReference || buildPaymentReference();
-        setPaymentReference(fallbackReference);
-        setPaymongoCheckoutUrl(demoUrl);
-        setPaymentConfirmed(false);
-        setPaymentStatusText('');
-        setPaymentModalVisible(true);
-        try {
-          await Linking.openURL(demoUrl);
-        } catch (_) {}
-        return;
-      }
       setPaymentStatusText('');
-      Alert.alert('Error', `Failed to start payment: ${e?.message || e}`);
+      Alert.alert('QRPh payment failed', `Could not start payment: ${e?.message || e}`);
     } finally {
       setCheckingPayment(false);
     }
