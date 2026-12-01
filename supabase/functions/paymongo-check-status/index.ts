@@ -97,6 +97,8 @@ serve(async (req) => {
     let paid = false
     let usedId = ''
     let paymongoStatus = ''
+    let paymongoLiveMode: boolean | undefined
+    let lastPaymentError: { code?: string; message?: string } | null = null
     let latest: any = null
 
     // 2. Try payment_intent_id first (pi_...)
@@ -105,8 +107,17 @@ serve(async (req) => {
       if (piId && piId.startsWith('pi_')) {
         try {
           const res = await paymongoGetRequest(secretKey, `/v1/payment_intents/${piId}`)
-          const status = `${res?.data?.attributes?.status ?? ''}`.toLowerCase().trim()
+          const attributes = res?.data?.attributes ?? {}
+          const status = `${attributes?.status ?? ''}`.toLowerCase().trim()
           paymongoStatus = status
+          paymongoLiveMode = typeof attributes?.livemode === 'boolean' ? attributes.livemode : undefined
+          const providerError = attributes?.last_payment_error
+          lastPaymentError = providerError
+            ? {
+                code: `${providerError?.code ?? providerError?.error_code ?? ''}`.slice(0, 120) || undefined,
+                message: `${providerError?.detail ?? providerError?.message ?? providerError?.description ?? ''}`.slice(0, 500) || undefined,
+              }
+            : null
           usedId = piId
           latest = r
           if (PAID_STATUSES.has(status)) {
@@ -143,8 +154,17 @@ serve(async (req) => {
             if (!paid && pi && pi.startsWith('pi_')) {
               try {
                 const piRes = await paymongoGetRequest(secretKey, `/v1/payment_intents/${pi}`)
-                const piSt = `${piRes?.data?.attributes?.status ?? ''}`.toLowerCase().trim()
+                const piAttributes = piRes?.data?.attributes ?? {}
+                const piSt = `${piAttributes?.status ?? ''}`.toLowerCase().trim()
                 paymongoStatus = piSt || status
+                paymongoLiveMode = typeof piAttributes?.livemode === 'boolean' ? piAttributes.livemode : undefined
+                const providerError = piAttributes?.last_payment_error
+                lastPaymentError = providerError
+                  ? {
+                      code: `${providerError?.code ?? providerError?.error_code ?? ''}`.slice(0, 120) || undefined,
+                      message: `${providerError?.detail ?? providerError?.message ?? providerError?.description ?? ''}`.slice(0, 500) || undefined,
+                    }
+                  : null
                 usedId = pi
                 if (PAID_STATUSES.has(piSt)) {
                   paid = true
@@ -187,6 +207,8 @@ serve(async (req) => {
         updated_rows: updatedCount,
         paymongo_status: paymongoStatus,
         matched_id: usedId,
+        livemode: paymongoLiveMode,
+        last_payment_error: lastPaymentError,
       })
     }
 
@@ -197,6 +219,8 @@ serve(async (req) => {
       message: 'Payment not yet completed according to PayMongo servers',
       paymongo_status: paymongoStatus || undefined,
       matched_id: usedId || undefined,
+      livemode: paymongoLiveMode,
+      last_payment_error: lastPaymentError,
     })
   } catch (e: any) {
     return json({ ok: false, paid: false, error: e?.message || String(e) }, { status: 500 })
