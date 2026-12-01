@@ -17,7 +17,7 @@ const isLikelyPaymongoSecretKey = (key: string) => {
 }
 
 const paymongoRequest = async (secretKey: string, path: string, payload: unknown) => {
-  const auth = btoa(`${secretKey}:`)
+  const auth = btoa(`${secretKey.trim()}:`)
   const res = await fetch(`https://api.paymongo.com${path}`, {
     method: 'POST',
     headers: {
@@ -59,7 +59,7 @@ serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, { status: 405 })
 
   try {
-    const secretKey = Deno.env.get('PAYMONGO_SECRET_KEY') ?? ''
+    const secretKey = (Deno.env.get('PAYMONGO_SECRET_KEY') ?? '').trim()
     if (!secretKey) return json({ error: 'Missing PAYMONGO_SECRET_KEY' }, { status: 500 })
     if (!isLikelyPaymongoSecretKey(secretKey)) {
       const prefix = secretKey.trim().slice(0, 14)

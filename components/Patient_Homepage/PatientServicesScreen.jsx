@@ -398,6 +398,7 @@ export default function PatientServicesScreen() {
   const [preferredTime, setPreferredTime] = useState('');
   const [showTimePicker, setShowTimePicker] = useState(false);
   const [timeValue, setTimeValue] = useState(new Date());
+  const [timePickerDraft, setTimePickerDraft] = useState(new Date());
   const [paymentModalVisible, setPaymentModalVisible] = useState(false);
   const [paymentReference, setPaymentReference] = useState('');
   const [paymongoCheckoutUrl, setPaymongoCheckoutUrl] = useState('');
@@ -3668,29 +3669,42 @@ export default function PatientServicesScreen() {
     if (fieldTouched.time) setFieldError('time', validatePreferredTime(value));
   };
 
-  const onTimeChange = (event, selectedDate) => {
-    setShowTimePicker(Platform.OS === 'ios');
-    if (selectedDate) {
-      const hours = selectedDate.getHours();
-      
-      // Validation: 7 AM to 5 PM (17:00)
-      if (consultMode !== 'Video Call' && (hours < 7 || hours >= 17)) {
-        Alert.alert(
-          'Outside Service Hours',
-          'Appointments are only available from 7:00 AM to 5:00 PM.'
-        );
-        return;
-      }
+  const applySelectedTime = (selectedDate) => {
+    if (!selectedDate) return false;
+    const hours = selectedDate.getHours();
 
-      setTimeValue(selectedDate);
-      const formattedTime = selectedDate.toLocaleTimeString([], { 
-        hour: '2-digit', 
-        minute: '2-digit',
-        hour12: true 
-      });
-      setPreferredTime(formattedTime);
-      setFieldError('time', '');
+    if (consultMode !== 'Video Call' && (hours < 7 || hours >= 17)) {
+      Alert.alert(
+        'Outside Service Hours',
+        'Appointments are only available from 7:00 AM to 5:00 PM.'
+      );
+      return false;
     }
+
+    setTimeValue(selectedDate);
+    const formattedTime = selectedDate.toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+    setPreferredTime(formattedTime);
+    setFieldError('time', '');
+    return true;
+  };
+
+  const openTimePicker = () => {
+    setTimePickerDraft(timeValue || new Date());
+    setShowTimePicker(true);
+  };
+
+  const onTimeChange = (event, selectedDate) => {
+    if (Platform.OS === 'ios') {
+      if (selectedDate) setTimePickerDraft(selectedDate);
+      return;
+    }
+
+    setShowTimePicker(false);
+    if (event?.type === 'set' && selectedDate) applySelectedTime(selectedDate);
   };
 
   const startGcashPayment = async () => {
@@ -5541,7 +5555,7 @@ export default function PatientServicesScreen() {
             <>
               <TouchableOpacity
                 style={[styles.pickerButton, fieldTouched.time && fieldErrors.time ? styles.inputError : null]}
-                onPress={() => setShowTimePicker(true)}
+                onPress={openTimePicker}
                 activeOpacity={0.8}
               >
                 <Feather name="clock" size={16} color="#666" />
@@ -5550,15 +5564,6 @@ export default function PatientServicesScreen() {
                 </Text>
               </TouchableOpacity>
               {fieldTouched.time && !!fieldErrors.time && <Text style={styles.errorText}>{fieldErrors.time}</Text>}
-              {showTimePicker && (
-                <DateTimePicker
-                  value={timeValue}
-                  mode="time"
-                  is24Hour={false}
-                  display={Platform.OS === 'android' ? 'clock' : 'spinner'}
-                  onChange={onTimeChange}
-                />
-              )}
             </>
           )}
 
@@ -6378,6 +6383,52 @@ export default function PatientServicesScreen() {
         </KeyboardAvoidingView>
       </Modal>
 
+      {showTimePicker && Platform.OS === 'android' && (
+        <DateTimePicker
+          value={timeValue}
+          mode="time"
+          is24Hour={false}
+          display="clock"
+          onChange={onTimeChange}
+        />
+      )}
+
+      <Modal
+        animationType="fade"
+        transparent
+        visible={showTimePicker && Platform.OS === 'ios'}
+        onRequestClose={() => setShowTimePicker(false)}
+      >
+        <View style={styles.paymentOverlay}>
+          <View style={styles.timePickerCard}>
+            <View style={styles.timePickerHeader}>
+              <TouchableOpacity onPress={() => setShowTimePicker(false)} hitSlop={8}>
+                <Text style={styles.timePickerCancel}>Cancel</Text>
+              </TouchableOpacity>
+              <Text style={styles.timePickerTitle}>Select time</Text>
+              <TouchableOpacity
+                onPress={() => {
+                  if (applySelectedTime(timePickerDraft)) setShowTimePicker(false);
+                }}
+                hitSlop={8}
+              >
+                <Text style={styles.timePickerDone}>Done</Text>
+              </TouchableOpacity>
+            </View>
+            <DateTimePicker
+              value={timePickerDraft}
+              mode="time"
+              is24Hour={false}
+              display="spinner"
+              themeVariant="light"
+              textColor="#1f2937"
+              onChange={onTimeChange}
+              style={styles.timePickerControl}
+            />
+          </View>
+        </View>
+      </Modal>
+
       <Modal
         animationType="slide"
         transparent={true}
@@ -7171,6 +7222,44 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.6)',
     justifyContent: 'center',
     padding: 20,
+  },
+  timePickerCard: {
+    backgroundColor: '#fff',
+    borderRadius: 20,
+    paddingHorizontal: 18,
+    paddingTop: 18,
+    paddingBottom: 12,
+    width: '100%',
+    maxWidth: 380,
+    alignSelf: 'center',
+  },
+  timePickerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 4,
+    paddingBottom: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#eef0f3',
+  },
+  timePickerTitle: {
+    color: '#1f2937',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  timePickerCancel: {
+    color: '#667085',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  timePickerDone: {
+    color: '#DA7705',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  timePickerControl: {
+    height: 190,
+    alignSelf: 'stretch',
   },
   paymentCard: {
     backgroundColor: '#fff',
