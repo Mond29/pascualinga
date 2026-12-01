@@ -60,6 +60,7 @@ serve(async (req) => {
 
   try {
     const secretKey = (Deno.env.get('PAYMONGO_SECRET_KEY') ?? '').trim()
+    const isTestMode = secretKey.startsWith('sk_test_')
     if (!secretKey) return json({ error: 'Missing PAYMONGO_SECRET_KEY' }, { status: 500 })
     if (!isLikelyPaymongoSecretKey(secretKey)) {
       const prefix = secretKey.trim().slice(0, 14)
@@ -161,6 +162,7 @@ serve(async (req) => {
     let checkoutUrl: string | null = null
     let checkoutSessionId: string | null = null
     let qrImageUrl: string | null = null
+    let qrTestUrl: string | null = null
     let paymentIntentId: string | null = null
     let demoMode = false
 
@@ -214,7 +216,23 @@ serve(async (req) => {
         qrPayload?.url ??
         null
 
-      if (!qrImageUrl) throw new Error('Failed to generate QRPh code.')
+      if (isTestMode) {
+        const rawTestUrl =
+          nextAction?.test_url ??
+          qrPayload?.test_url ??
+          attachRes?.data?.attributes?.test_url ??
+          attachRes?.test_url ??
+          null
+        qrTestUrl = typeof rawTestUrl === 'string' && (rawTestUrl.startsWith('https://') || rawTestUrl.startsWith('http://')) ? rawTestUrl : null
+        if (!qrTestUrl) {
+          throw new Error('PayMongo test mode did not return a QRPh test URL. For safety, the QR image was not shown.')
+        }
+        // Test QR images must not be paid through a bank or wallet. Use PayMongo's simulator URL.
+        qrImageUrl = null
+        checkoutUrl = qrTestUrl
+      }
+
+      if (!qrImageUrl && !qrTestUrl) throw new Error('Failed to generate QRPh code.')
     } else {
       const checkoutPayload = {
         data: {
@@ -258,7 +276,7 @@ serve(async (req) => {
     }
 
     if (paymentMethod === 'qrph') {
-      if (!paymentIntentId || !qrImageUrl) throw new Error('Failed to create QRPh payment.')
+      if (!paymentIntentId || (!qrImageUrl && !qrTestUrl)) throw new Error('Failed to create QRPh payment.')
     } else {
       if (!checkoutUrl || !checkoutSessionId) throw new Error('Failed to create checkout session.')
     }
@@ -308,6 +326,8 @@ serve(async (req) => {
       checkout_session_id: checkoutSessionId,
       payment_intent_id: paymentIntentId,
       qr_image_url: qrImageUrl,
+      qr_test_url: qrTestUrl,
+      test_mode: isTestMode,
       reference,
       demo_mode: demoMode,
     })
