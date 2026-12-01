@@ -402,6 +402,7 @@ export default function PatientServicesScreen() {
   const [paymentModalVisible, setPaymentModalVisible] = useState(false);
   const [paymentReference, setPaymentReference] = useState('');
   const [paymongoCheckoutUrl, setPaymongoCheckoutUrl] = useState('');
+  const [paymentTestMode, setPaymentTestMode] = useState(false);
   const [paymongoQrImageUrl, setPaymongoQrImageUrl] = useState('');
   const [paymongoQrImageFailed, setPaymongoQrImageFailed] = useState(false);
   const [checkingPayment, setCheckingPayment] = useState(false);
@@ -3830,6 +3831,7 @@ export default function PatientServicesScreen() {
       }
       setPaymentReference(data.reference || reference);
       setPaymentConfirmed(false);
+      setPaymentTestMode(data?.test_mode === true);
       const qrImageUrl = typeof data?.qr_image_url === 'string' ? data.qr_image_url.trim() : '';
       const checkoutUrl = typeof data?.checkout_url === 'string' ? data.checkout_url.trim() : '';
       const hasQr = /^https?:\/\//i.test(qrImageUrl) || /^data:image\//i.test(qrImageUrl);
@@ -6495,6 +6497,11 @@ export default function PatientServicesScreen() {
               </View>
             ) : (
               <>
+                {paymentTestMode && !!paymongoQrImageUrl && (
+                  <Text style={{ marginTop: 10, color: '#9a3412', fontSize: 12, textAlign: 'center', fontWeight: '700' }}>
+                    Test mode: Do not scan this QR with GCash. Use the simulator to test a payment.
+                  </Text>
+                )}
                 {checkingPayment && !paymongoQrImageUrl ? (
                   <View style={{ marginTop: 28, alignItems: 'center', minHeight: 240, justifyContent: 'center' }}>
                     <ActivityIndicator size="large" color="#DA7705" />
@@ -6543,7 +6550,7 @@ export default function PatientServicesScreen() {
                       onPress={openPaymongoCheckout}
                       disabled={checkingPayment || checkingPaymentNow}
                     >
-                      {checkingPayment ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.confirmText}>Open Checkout</Text>}
+                      {checkingPayment ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.confirmText}>{paymentTestMode ? 'Simulate Test Payment' : 'Open Checkout'}</Text>}
                     </TouchableOpacity>
                   )}
                 </View>

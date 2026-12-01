@@ -162,6 +162,7 @@ serve(async (req) => {
     let checkoutUrl: string | null = null
     let checkoutSessionId: string | null = null
     let qrImageUrl: string | null = null
+    let qrTestUrl: string | null = null
     let paymentIntentId: string | null = null
     let demoMode = false
 
@@ -214,6 +215,19 @@ serve(async (req) => {
         qrPayload?.image_url ??
         qrPayload?.url ??
         null
+
+      if (isTestMode) {
+        const rawTestUrl =
+          nextAction?.test_url ??
+          qrPayload?.test_url ??
+          attachRes?.data?.attributes?.test_url ??
+          attachRes?.test_url ??
+          null
+        qrTestUrl = typeof rawTestUrl === 'string' && rawTestUrl.startsWith('https://') ? rawTestUrl : null
+        if (!qrTestUrl) throw new Error('PayMongo test mode did not return a QRPh test URL. Use the live key for real payments.')
+        // Keep the QR visible for the UI, but route test payments through PayMongo's simulator.
+        checkoutUrl = qrTestUrl
+      }
 
       if (!qrImageUrl) throw new Error('Failed to generate QRPh code.')
     } else {
