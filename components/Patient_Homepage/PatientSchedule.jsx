@@ -1664,41 +1664,39 @@ export default function PatientSchedule() {
       <View style={localStyles.card}>
         <View style={[localStyles.indicator, { backgroundColor: item.mode === 'Video Call' ? '#0077B6' : '#DA7705' }]} />
         <View style={{ flex: 1 }}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-            <View style={{ flex: 1, marginRight: 8 }}>
-              <Text style={localStyles.timeText} numberOfLines={1} ellipsizeMode="tail">
-                {displayTime}
-              </Text>
-            </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-              {!!displayStatus && (
-                <View
+          <View style={localStyles.appointmentTopRow}>
+            <Text style={localStyles.timeText} numberOfLines={1} ellipsizeMode="tail">
+              {displayTime}
+            </Text>
+          </View>
+          <View style={localStyles.badgeRow}>
+            {!!displayStatus && (
+              <View
+                style={[
+                  localStyles.statusBadge,
+                  (displayStatus === 'Pending Assignment' || displayStatus === 'Pending Approval' || displayStatus === 'Pending') &&
+                    localStyles.statusBadgePending,
+                  (displayStatus === 'Declined' || displayStatus === 'Cancelled') && localStyles.statusBadgeDeclined,
+                  (displayStatus === 'Approved' || displayStatus === 'Completed') && localStyles.statusBadgeApproved,
+                ]}
+              >
+                <Text
                   style={[
-                    localStyles.statusBadge,
+                    localStyles.statusText,
                     (displayStatus === 'Pending Assignment' || displayStatus === 'Pending Approval' || displayStatus === 'Pending') &&
-                      localStyles.statusBadgePending,
-                    (displayStatus === 'Declined' || displayStatus === 'Cancelled') && localStyles.statusBadgeDeclined,
-                    (displayStatus === 'Approved' || displayStatus === 'Completed') && localStyles.statusBadgeApproved,
+                      localStyles.statusTextPending,
+                    (displayStatus === 'Declined' || displayStatus === 'Cancelled') && localStyles.statusTextDeclined,
+                    (displayStatus === 'Approved' || displayStatus === 'Completed') && localStyles.statusTextApproved,
                   ]}
+                  numberOfLines={1}
                 >
-                  <Text
-                    style={[
-                      localStyles.statusText,
-                      (displayStatus === 'Pending Assignment' || displayStatus === 'Pending Approval' || displayStatus === 'Pending') &&
-                        localStyles.statusTextPending,
-                      (displayStatus === 'Declined' || displayStatus === 'Cancelled') && localStyles.statusTextDeclined,
-                      (displayStatus === 'Approved' || displayStatus === 'Completed') && localStyles.statusTextApproved,
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {displayStatus}
-                  </Text>
-                </View>
-              )}
-
-              <View style={[localStyles.modeBadge, { backgroundColor: item.mode === 'Video Call' ? '#E0EEF6' : '#FFFAF0' }]}>
-                <Text style={[localStyles.modeText, { color: item.mode === 'Video Call' ? '#0077B6' : '#DA7705' }]}>{item.mode}</Text>
+                  {displayStatus}
+                </Text>
               </View>
+            )}
+
+            <View style={[localStyles.modeBadge, { backgroundColor: item.mode === 'Video Call' ? '#E0EEF6' : '#FFFAF0' }]}>
+              <Text style={[localStyles.modeText, { color: item.mode === 'Video Call' ? '#0077B6' : '#DA7705' }]}>{item.mode}</Text>
             </View>
           </View>
           {/* Doctor hidden for privacy */}
@@ -1875,41 +1873,6 @@ export default function PatientSchedule() {
         </View>
       </Modal>
 
-      {nextVideoToday && (
-        <View style={localStyles.upcomingVideoCard}>
-          {(() => {
-            const statusKey = normalizeText(nextVideoToday.status);
-            const joinAllowed = statusKey === 'confirmed' || statusKey === 'approved';
-            const withinWindow = isWithinJoinWindow(nextVideoToday.date, nextVideoToday.time);
-            const canJoinNow = joinAllowed && withinWindow;
-            return (
-              <>
-          <Text style={[localStyles.typeText, { fontWeight: '700', color: '#0f172a' }]}>Online Consultation (Today)</Text>
-          <Text style={localStyles.typeText}>{`${nextVideoToday.time || ''}`.trim() ? `${nextVideoToday.time} • ` : ''}{nextVideoToday.type}</Text>
-          <TouchableOpacity
-            style={[
-              localStyles.joinButton,
-              { marginTop: 10 },
-              !canJoinNow && { backgroundColor: '#94a3b8', opacity: 0.85 },
-            ]}
-            onPress={async () => {
-              if (!canJoinNow) return;
-              await openVideoCallForItem(nextVideoToday);
-            }}
-            activeOpacity={0.85}
-            disabled={!canJoinNow}
-          >
-            <Feather name={canJoinNow ? "video" : "video-off"} size={16} color="#fff" />
-            <Text style={localStyles.joinButtonText}>
-              {!joinAllowed ? 'Waiting for confirmation' : (!withinWindow ? 'You can join 10 mins before schedule' : 'Join Video Call')}
-            </Text>
-          </TouchableOpacity>
-              </>
-            );
-          })()}
-        </View>
-      )}
-
       <Modal
         animationType="slide"
         transparent={true}
@@ -2051,24 +2014,6 @@ export default function PatientSchedule() {
 }
 
 const localStyles = StyleSheet.create({
-  upcomingVideoCard: {
-    marginHorizontal: 18,
-    marginTop: 10,
-    padding: 12,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#dbeafe',
-    borderLeftWidth: 4,
-    borderLeftColor: '#0284c7',
-    backgroundColor: '#fff',
-    flexDirection: 'column',
-    alignItems: 'stretch',
-    elevation: 2,
-    shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 6,
-  },
   scheduleCalendarCard: {
     marginHorizontal: 16,
     marginTop: 12,
@@ -2110,10 +2055,10 @@ const localStyles = StyleSheet.create({
   },
   card: {
     backgroundColor: '#fff',
-    marginHorizontal: 20,
-    padding: 15,
-    borderRadius: 20,
-    marginBottom: 15,
+    marginHorizontal: 16,
+    padding: 16,
+    borderRadius: 18,
+    marginBottom: 13,
     flexDirection: 'row',
     elevation: 3,
     shadowColor: '#000',
@@ -2126,16 +2071,28 @@ const localStyles = StyleSheet.create({
   indicator: {
     width: 4,
     borderRadius: 2,
-    marginRight: 15,
+    marginRight: 12,
+  },
+  appointmentTopRow: {
+    minHeight: 24,
+    justifyContent: 'center',
+  },
+  badgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 7,
+    marginTop: 7,
+    marginBottom: 3,
   },
   timeText: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: '#333',
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#1f2937',
   },
   modeBadge: {
     paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingVertical: 5,
     borderRadius: 8,
   },
   modeText: {
@@ -2144,7 +2101,7 @@ const localStyles = StyleSheet.create({
   },
   statusBadge: {
     paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingVertical: 5,
     borderRadius: 8,
     backgroundColor: '#f1f5f9',
     maxWidth: 140,
@@ -2180,8 +2137,9 @@ const localStyles = StyleSheet.create({
   },
   typeText: {
     fontSize: 13,
-    color: '#888',
-    marginTop: 2,
+    color: '#64748b',
+    lineHeight: 18,
+    marginTop: 4,
   },
   queueText: {
     fontSize: 13,
@@ -2234,8 +2192,8 @@ const localStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 25,
-    marginTop: 20,
-    marginBottom: 15,
+    marginTop: 22,
+    marginBottom: 12,
   },
   sectionTitle: {
     fontSize: 18,
