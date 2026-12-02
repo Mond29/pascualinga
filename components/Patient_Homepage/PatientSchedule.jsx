@@ -882,7 +882,21 @@ export default function PatientSchedule() {
         }
         return b;
       };
-      const combinedNormalized = combinedData.map(normalizeRowIfPaid);
+      // Backend DATE columns are JSON-serialized as ISO timestamps
+      // (for example 2026-12-03T00:00:00.000Z), while the calendar keys are
+      // date-only strings (2026-12-03). Normalize before dedupe/grouping so
+      // API-backed requests land on the selected calendar day.
+      const normalizeScheduleDate = (value) => {
+        const raw = value instanceof Date
+          ? value.toISOString()
+          : `${value || ''}`.trim();
+        const match = raw.match(/^(\d{4}-\d{2}-\d{2})(?:$|T|\s)/);
+        return match ? match[1] : raw;
+      };
+      const combinedNormalized = combinedData.map((row) => normalizeRowIfPaid({
+        ...row,
+        date: normalizeScheduleDate(row?.date),
+      }));
 
       // --- BULLETPROOF: HIDE ALL rows with PAYREF tag that are NOT actually paid!
       // (These are stale rows inserted in PREVIOUS FAILED attempts (before submit guard)
