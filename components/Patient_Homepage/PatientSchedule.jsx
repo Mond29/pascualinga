@@ -373,6 +373,7 @@ export default function PatientSchedule() {
 
       const userName = '';
       let userId = '';
+      let patientRecordIdResolved = false;
       // The backend resolves the verified Supabase session email to the
       // clinical `patients` row before writing appointment_approval_requests.
       // That means patient_id is patients.id, which can differ from both the
@@ -386,6 +387,7 @@ export default function PatientSchedule() {
           .limit(2);
         if (!patientLookupError && Array.isArray(patientRows) && patientRows.length === 1) {
           userId = `${patientRows[0]?.id || ''}`.trim();
+          patientRecordIdResolved = !!userId;
         }
       } catch (_) {}
       try {
@@ -438,7 +440,13 @@ export default function PatientSchedule() {
           Array.isArray(json?.items) ? json.items : null,
           Array.isArray(json?.results) ? json.results : null,
         ].filter(Boolean);
-        return candidates[0] || [];
+        const rows = candidates[0] || [];
+        console.log('[PatientSchedule] Appointments API result', {
+          status: res.status,
+          count: rows.length,
+          dateKeys: rows.map((row) => `${row?.appointment_date || row?.appointmentDate || row?.requested_date || row?.requestedDate || ''}`.slice(0, 10)).filter(Boolean).slice(0, 12),
+        });
+        return rows;
       };
 
       // Universal helper: schema-safe Supabase query wrapper.
@@ -812,6 +820,19 @@ export default function PatientSchedule() {
           source: b.source || 'local_asyncstorage',
         })),
       ];
+
+      console.log('[PatientSchedule] Schedule source counts', {
+        patientRecordIdResolved,
+        apiRows: apiAppointments.length,
+        directAppointmentRows: directAppointmentsMerged.length,
+        directApprovalRows: approvalData.length,
+        localRows: localBookedServices.length,
+        pendingDateKeys: combinedData
+          .filter((row) => normalizeText(row?.status).includes('pending'))
+          .map((row) => `${row?.date || ''}`.slice(0, 10))
+          .filter(Boolean)
+          .slice(0, 12),
+      });
 
       // ======= STATUS NORMALIZATION: FORCE STATUS = 'Approved' for ANY paid booking row =======
       // (even if underlying raw DB row says Pending/Pending Verification)
