@@ -389,6 +389,10 @@ export default function PatientSchedule() {
       const fetchAppointmentsMine = async () => {
         const base = getApiBaseUrl();
         const url = `${base}/api/appointments/mine?take=50`;
+        const sessionRes = await supabase.auth.getSession();
+        const session = sessionRes?.data?.session || null;
+        const accessToken = `${session?.access_token || ''}`.trim();
+        const anonKey = `${process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || ''}`.trim();
         const res = await fetch(url, {
           method: 'GET',
           headers: {
@@ -399,6 +403,8 @@ export default function PatientSchedule() {
             'x-user-email': `${email}`.trim().toLowerCase(),
             ...(userName ? { 'x-user-name': `${userName}`.trim() } : {}),
             ...(cachedPatientId ? { 'x-patient-id': cachedPatientId } : {}),
+            ...(anonKey ? { apikey: anonKey } : {}),
+            ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
           },
         });
         const text = await res.text();
@@ -409,6 +415,10 @@ export default function PatientSchedule() {
           json = null;
         }
         if (!res.ok) {
+          console.warn('[PatientSchedule] Could not load appointments from API', {
+            status: res.status,
+            message: `${json?.message || json?.error || text || 'Request failed'}`.slice(0, 240),
+          });
           return [];
         }
         const candidates = [
