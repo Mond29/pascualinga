@@ -373,27 +373,28 @@ export default function PatientSchedule() {
 
       const userName = '';
       let userId = '';
-      // New consultation requests store patient_id from the verified Supabase
-      // Auth subject. Prefer that same identity for direct approval-request
-      // reads; accounts.id can be a separate application record id.
+      // The backend resolves the verified Supabase session email to the
+      // clinical `patients` row before writing appointment_approval_requests.
+      // That means patient_id is patients.id, which can differ from both the
+      // Supabase Auth UID and accounts.id. Resolve the same clinical identity
+      // for direct Supabase fallbacks.
       try {
-        const authRes = await supabase.auth.getSession();
-        userId = `${authRes?.data?.session?.user?.id || ''}`.trim();
+        const { data: patientRows, error: patientLookupError } = await supabase
+          .from('patients')
+          .select('id')
+          .ilike('email', `${email}`.trim())
+          .limit(2);
+        if (!patientLookupError && Array.isArray(patientRows) && patientRows.length === 1) {
+          userId = `${patientRows[0]?.id || ''}`.trim();
+        }
       } catch (_) {}
       try {
         if (!userId) {
-          const userIdRes = await supabase
-            .from('accounts')
-            .select('id')
-            .eq('email', email)
-            .limit(1)
-            .maybeSingle()
-            .catch(() => ({ data: null }));
-          if (userIdRes?.data?.id) userId = userIdRes.data.id;
+          const authRes = await supabase.auth.getSession();
+          userId = `${authRes?.data?.session?.user?.id || ''}`.trim();
         }
       } catch (_) {}
       const cachedPatientId = `${(await AsyncStorage.getItem(`patientId:${`${email}`.trim().toLowerCase()}`)) || ''}`.trim();
-      if (!userId && cachedPatientId) userId = cachedPatientId;
 
       const fetchAppointmentsMine = async () => {
         const base = getApiBaseUrl();
