@@ -670,7 +670,8 @@ export default function PatientSchedule() {
       // Even if ALL remote DB tables return 0 rows — user will still see their booking here.
       let localBookedServices = [];
       try {
-        const localKey = email ? `patientBookedServices:${email}` : 'patientBookedServices';
+        const normalizedEmail = `${email || ''}`.trim().toLowerCase();
+        const localKey = normalizedEmail ? `patientBookedServices:${normalizedEmail}` : 'patientBookedServices';
         const raw = await AsyncStorage.getItem(localKey);
         if (raw) {
           const parsed = JSON.parse(raw);
@@ -760,12 +761,12 @@ export default function PatientSchedule() {
         ...mappedApprovalRequests,
         ...approvedData.map((b) => ({
           id: `appt-${b.id || b.payment_reference || Date.now()}`,
-          date: b.appointment_date || b.requested_date || b.date,
-          time: formatTimeDisplay(b.appointment_time || b.requested_time || b.time),
-          time_raw: b.appointment_time || b.requested_time || b.time,
-          type: b.service_type || b.reason || 'Service Booking',
+          date: b.appointment_date || b.appointmentDate || b.requested_date || b.requestedDate || b.date,
+          time: formatTimeDisplay(b.appointment_time || b.appointmentTime || b.requested_time || b.requestedTime || b.time),
+          time_raw: b.appointment_time || b.appointmentTime || b.requested_time || b.requestedTime || b.time,
+          type: b.service_type || b.serviceType || b.reason || 'Service Booking',
           mode:
-            `${b.consultation_mode || ''}`.toLowerCase().trim() === 'video' ||
+            `${b.consultation_mode || b.consultationMode || ''}`.toLowerCase().trim() === 'video' ||
             (b.__synthetic === true) ||
             isVideoType(b.service_type || b.reason)
               ? 'Video Call'
