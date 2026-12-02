@@ -4053,6 +4053,57 @@ export default function PatientServicesScreen() {
         
         if (userError) throw new Error('User not found in accounts');
 
+        if (isVideoConsult || isOnsiteConsult) {
+          const notes = getNotesValue().trim();
+          const suggestedNote = isTriageEnabled
+            ? JSON.stringify({ symptoms: Array.isArray(selectedSymptoms) ? selectedSymptoms : [], triage_level: triage.triage_level, priority_score: triage.priority_score, priority_label: triage.priority_label, queue: triage.queue, reasons: Array.isArray(triage.reasons) ? triage.reasons : [] })
+            : null;
+          const response = await apiFetchJson('/api/patient-bookings/consultation-request', {
+            method: 'POST',
+            body: {
+              consultationMode: isVideoConsult ? 'video' : 'onsite',
+              date: selectedDate,
+              time: formatTimeForDb(timeValue),
+              serviceCategory: `${selectedService?.name || ''}`.trim(),
+              serviceName: `${selectedSubService?.name || ''}`.trim(),
+              patientName: `${patientFirstName.trim()} ${patientLastName.trim()}`.trim(),
+              doctorId: selectedDoctorId || selectedDoctorDbId || null,
+              doctorName: selectedDoctorName || selectedDoctorEmail || null,
+              notes,
+              suggestedNote,
+            },
+          });
+          if (!response.ok) {
+            throw new Error(response.json?.message || response.text || 'Unable to submit consultation request.');
+          }
+
+          if (cartCheckoutMode) {
+            clearCart();
+            setCartCheckoutMode(false);
+            setCartCheckoutItems([]);
+          }
+          setIsBooking(false);
+          setBookingModalVisible(false);
+          setModalVisible(false);
+          setPaymentModalVisible(false);
+          setBookingStep(0);
+          setPaymentReference('');
+          setPaymentConfirmed(false);
+          setPaymentStatusText('');
+          setPaymongoCheckoutUrl('');
+          setPaymongoQrImageUrl('');
+          autoFinalizePaymentRef.current = false;
+          paymentFinalizeInFlightRef.current = false;
+          Alert.alert(
+            'Request Submitted',
+            isVideoConsult
+              ? 'Your video consultation request is unpaid and waiting for doctor approval. No QR payment is needed. You can follow its status in My Schedule.'
+              : 'Your onsite consultation request is waiting for assignment and approval. You can follow its status in My Schedule.',
+            [{ text: 'OK', onPress: () => navigation.navigate('Schedule', { initialDate: selectedDate }) }],
+          );
+          return;
+        }
+
         if (isVideoConsult) {
           const paidNow = !!paymentReference && (paymentConfirmed || autoFinalizePaymentRef.current);
           if (!paidNow) {
@@ -5712,7 +5763,7 @@ export default function PatientServicesScreen() {
     return (
       <View style={{ marginTop: 10 }}>
         <Text style={styles.wizardSectionTitle}>Summary</Text>
-        <Text style={styles.wizardSectionSubtitle}>Review details and select payment.</Text>
+        <Text style={styles.wizardSectionSubtitle}>{isVideoConsult ? 'Review details before submitting your request.' : 'Review details and select payment.'}</Text>
 
         <View style={styles.bookingSummary}>
           <Text style={styles.summaryLabel}>Service</Text>
@@ -5726,8 +5777,10 @@ export default function PatientServicesScreen() {
             <Text style={styles.summaryInlineValue}>{consultMode}</Text>
           </View>
           <View style={styles.summaryRow}>
-            <Text style={styles.summaryLabel}>Price</Text>
-            <Text style={styles.summaryPrice}>{selectedSubService?.price}</Text>
+            <Text style={styles.summaryLabel}>{isVideoConsult ? 'Payment status' : 'Price'}</Text>
+            <Text style={isVideoConsult ? styles.summaryInlineValue : styles.summaryPrice}>
+              {isVideoConsult ? 'Unpaid - no payment required now' : selectedSubService?.price}
+            </Text>
           </View>
           <View style={styles.summaryRow}>
             <Text style={styles.summaryLabel}>Schedule</Text>
@@ -5830,17 +5883,11 @@ export default function PatientServicesScreen() {
           </View>
         </View>
 
-        <Text style={styles.sectionTitleSmall}>Payment Method *</Text>
+        <Text style={styles.sectionTitleSmall}>{isVideoConsult ? 'Payment' : 'Payment Method *'}</Text>
         {isVideoConsult ? (
           <View style={[styles.methodItem, styles.methodItemSelected]}>
-            <MaterialCommunityIcons name="qrcode-scan" size={20} color="#DA7705" />
-            <Text style={[styles.methodName, { marginLeft: 10 }]}>QRPh (Scan to Pay)</Text>
-            <Ionicons
-              name={paymentReference ? "checkmark-circle" : "information-circle"}
-              size={18}
-              color={paymentReference ? "#22c55e" : "#DA7705"}
-              style={{ marginLeft: 'auto' }}
-            />
+            <MaterialCommunityIcons name="clipboard-check-outline" size={20} color="#DA7705" />
+            <Text style={[styles.methodName, { marginLeft: 10 }]}>No payment required. Doctor approval is next.</Text>
           </View>
         ) : (
           <TouchableOpacity
@@ -6289,7 +6336,7 @@ export default function PatientServicesScreen() {
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.consultationOptionTitle}>Video Consultation</Text>
-                    <Text style={styles.consultationOptionSub}>QR scan required</Text>
+                    <Text style={styles.consultationOptionSub}>No payment required. Doctor approval required.</Text>
                   </View>
                   <Ionicons name="chevron-forward" size={18} color="#DA7705" />
                 </TouchableOpacity>
@@ -6403,7 +6450,7 @@ export default function PatientServicesScreen() {
                     <ActivityIndicator color="#fff" size="small" />
                   ) : (
                     <Text style={styles.confirmText}>
-                      {isVideoConsult ? 'Proceed to Checkout' : 'Submit Request'}
+                      Submit Request
                     </Text>
                   )}
                 </TouchableOpacity>
