@@ -4077,6 +4077,32 @@ export default function PatientServicesScreen() {
             throw new Error(response.json?.message || response.text || 'Unable to submit consultation request.');
           }
 
+          // The request is durably created by the API before it is visible in
+          // the schedule list. Keep an immediate patient-side copy as a
+          // fallback so My Schedule can show Pending Approval even if the list
+          // endpoint or its read replica has not returned the new row yet.
+          const createdRequestId = `${response.json?.id || ''}`.trim();
+          const requestedDate = `${response.json?.requestedDate || selectedDate || ''}`.trim();
+          const requestedTime = `${response.json?.requestedTime || formatTimeForDb(timeValue) || ''}`.trim();
+          const createdStatus = `${response.json?.status || ''}`.trim();
+          if (createdRequestId && requestedDate && requestedTime) {
+            try {
+              await saveBookedService({
+                id: `req-${createdRequestId}`,
+                date: requestedDate,
+                time_raw: requestedTime,
+                type: `${isVideoConsult ? 'Video Consultation' : 'Onsite Consultation'} - ${selectedService?.name || ''}: ${selectedSubService?.name || ''}`.trim(),
+                mode: isVideoConsult ? 'Video Call' : 'In-person',
+                consultation_mode: isVideoConsult ? 'video' : 'onsite',
+                status: /^pending(?:\s+approval)?$/i.test(createdStatus) ? 'Pending Approval' : (createdStatus || 'Pending Approval'),
+                source: 'appointment_approval_requests',
+                createdAt: response.json?.createdAt || new Date().toISOString(),
+              });
+            } catch (cacheError) {
+              console.warn('[Consultation booking] Request saved, but local schedule cache failed:', cacheError?.message || cacheError);
+            }
+          }
+
           if (cartCheckoutMode) {
             clearCart();
             setCartCheckoutMode(false);
