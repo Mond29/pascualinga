@@ -373,15 +373,24 @@ export default function PatientSchedule() {
 
       const userName = '';
       let userId = '';
+      // New consultation requests store patient_id from the verified Supabase
+      // Auth subject. Prefer that same identity for direct approval-request
+      // reads; accounts.id can be a separate application record id.
       try {
-        const userIdRes = await supabase
-          .from('accounts')
-          .select('id')
-          .eq('email', email)
-          .limit(1)
-          .maybeSingle()
-          .catch(() => ({ data: null }));
-        if (userIdRes?.data?.id) userId = userIdRes.data.id;
+        const authRes = await supabase.auth.getSession();
+        userId = `${authRes?.data?.session?.user?.id || ''}`.trim();
+      } catch (_) {}
+      try {
+        if (!userId) {
+          const userIdRes = await supabase
+            .from('accounts')
+            .select('id')
+            .eq('email', email)
+            .limit(1)
+            .maybeSingle()
+            .catch(() => ({ data: null }));
+          if (userIdRes?.data?.id) userId = userIdRes.data.id;
+        }
       } catch (_) {}
       const cachedPatientId = `${(await AsyncStorage.getItem(`patientId:${`${email}`.trim().toLowerCase()}`)) || ''}`.trim();
       if (!userId && cachedPatientId) userId = cachedPatientId;
