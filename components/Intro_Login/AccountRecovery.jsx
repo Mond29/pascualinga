@@ -16,7 +16,6 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import AccountRecoveryStyles from '../../styles/AccountRecoveryStyle';
 import { supabase } from '../../lib/supabase';
-import emailjs from '@emailjs/react-native';
 
 export default function AccountRecovery({ navigation }) {
   const [email, setEmail] = useState('');
@@ -67,7 +66,7 @@ export default function AccountRecovery({ navigation }) {
       // 1. Check if email exists in Supabase
       const { data: user, error: userError } = await supabase
         .from('accounts')
-        .select('name, email')
+        .select('email')
         .eq('email', email.trim().toLowerCase())
         .single();
 
@@ -77,33 +76,19 @@ export default function AccountRecovery({ navigation }) {
         return;
       }
 
-      // 2. Generate OTP
-      const generatedOTP = Math.floor(100000 + Math.random() * 900000).toString();
+      // Send a real Supabase recovery OTP. It can be entered in-app and
+      // verified into an Auth recovery session before changing the password.
+      const normalizedEmail = email.trim().toLowerCase();
+      const { error: recoveryError } = await supabase.auth.resetPasswordForEmail(normalizedEmail);
+      if (recoveryError) throw recoveryError;
 
-      // 3. Send OTP via EmailJS
-      const serviceID = 'service_abc123'; // Reuse from Registration
-      const templateID = 'template_xyz456';
-      const publicKey = 'Ng36Hv0ZvKc59armr';
+      setLoading(false);
+      Alert.alert("Code Sent", "A password reset code has been sent to your email. Enter the code here to continue.");
 
-      const templateParams = {
-        to_name: user.name,
-        user_email: email.trim().toLowerCase(),
-        email: email.trim().toLowerCase(),
-        passcode: generatedOTP,
-      };
-
-      const emailResponse = await emailjs.send(serviceID, templateID, templateParams, { publicKey: publicKey });
-
-      if (emailResponse.status === 200) {
-        setLoading(false);
-        Alert.alert("Code Sent", "Verification code has been sent to your Gmail.");
-        
-        navigation.navigate('OTPrequest', {
-          userData: { email: email.trim().toLowerCase() },
-          correctOTP: generatedOTP,
-          recoveryMode: true // Important for branching logic in OTPrequest
-        });
-      }
+      navigation.navigate('OTPrequest', {
+        userData: { email: normalizedEmail },
+        recoveryMode: true // Important for branching logic in OTPrequest
+      });
     } catch (err) {
       setLoading(false);
       console.error(err);

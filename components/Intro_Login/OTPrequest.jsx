@@ -46,12 +46,25 @@ export default function OTPRequest({ route, navigation }) {
     const targetEmail = userData && userData.email ? String(userData.email).trim().toLowerCase() : '';
 
     if (recoveryMode) {
-      if (inputCode !== expectedCode) {
-        Alert.alert("Invalid Code", "The OTP you entered is incorrect. Please try again.");
+      if (!targetEmail || !inputCode) {
+        Alert.alert('Missing information', 'Enter the reset code from your email.');
         return;
       }
-      Alert.alert("Verified", "You can now reset your password.");
-      navigation.navigate('ChangePassword', { email: targetEmail });
+      setIsVerifying(true);
+      try {
+        const { error } = await supabase.auth.verifyOtp({
+          email: targetEmail,
+          token: inputCode,
+          type: 'recovery',
+        });
+        if (error) throw error;
+        Alert.alert('Verified', 'You can now reset your password.');
+        navigation.navigate('ChangePassword', { email: targetEmail });
+      } catch (error) {
+        Alert.alert('Invalid or expired code', error?.message || 'Request a new reset code and try again.');
+      } finally {
+        setIsVerifying(false);
+      }
       return;
     }
 
@@ -193,12 +206,31 @@ export default function OTPRequest({ route, navigation }) {
         return;
       }
 
+      // Supabase Auth owns password verification and secure password
+      // hashing. Never write a submitted password to the accounts table.
+      const { data: authSignUpData, error: authSignUpError } = await supabase.auth.signUp({
+        email: targetEmail,
+        password: String(userData.password || ''),
+        options: {
+          data: {
+            name: `${userData.name || ''}`.trim(),
+            role: 'patient',
+            display_name: `${userData.name || ''}`.trim(),
+          },
+        },
+      });
+      if (authSignUpError || !authSignUpData?.user || !authSignUpData.user.identities?.length) {
+        throw authSignUpError || new Error('This email is already registered or Supabase Auth did not create the account. Please sign in or reset the password.');
+      }
+      if (authSignUpData.session) {
+        await supabase.auth.signOut().catch(() => {});
+      }
+
       const { error } = await supabase
         .from('accounts')
         .insert([{
           name: userData.name.trim(),
           email: targetEmail,
-          password: userData.password, 
           address: userData.address.trim(),
           age: parseInt(userData.age),
           birthday: userData.birthday,
@@ -247,127 +279,11 @@ export default function OTPRequest({ route, navigation }) {
           );
       } catch (_) {}
 
-      // ----------------------------------------------------------------
-      // NEW: Immediately create Supabase Auth user for this new account
-      // (required for backend commit da276d29: Authorization: Bearer
-      // <Supabase JWT access_token> on /api/lab-results/mine etc).
-      // If signUp fails due to signup_disabled, still allow registration
-      // (the account already exists in accounts+patients tables) but warn
-      // the user that PDF downloads won't work until an admin provisions
-      // the Supabase Auth user.
-      // ----------------------------------------------------------------
-      let supabaseSignUpErrorCode = '';
-      let supabaseSignUpErrorMessage = '';
-      let supabaseSignUpGotToken = false;
-      try {
-        const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
-          email: targetEmail,
-          password: String(userData.password),
-          options: {
-            data: {
-              name: `${userData.name || ''}`.trim(),
-              first_name: firstName,
-              last_name: lastName,
-              role: 'patient',
-              display_name: `${userData.name || ''}`.trim(),
-              address: `${userData.address || ''}`.trim(),
-              age: parseInt(userData.age) || null,
-              birthday: dob,
-              contact_number: phone,
-              gender: gender,
-            },
-            emailRedirectTo: undefined,
-          },
-        });
-        if (signUpError) {
-          supabaseSignUpErrorCode = signUpError.code || '';
-          supabaseSignUpErrorMessage = signUpError.message || '';
-        } else if (signUpData?.session?.access_token || signUpData?.user) {
-          supabaseSignUpGotToken = Boolean(signUpData?.session?.access_token);
-          if (signUpData?.session?.access_token) {
-            try {
-              await supabase.auth.signOut().catch(() => {});
-            } catch (_) {}
-          }
-        }
-        // eslint-disable-next-line no-console
-        console.log('[Forensics: registration:supabase-signup]', {
-          step: 'Registration: create Supabase Auth user alongside accounts+patients inserts',
-          emailSanitized: targetEmail ? `${targetEmail.substring(0, 3)}***@***` : '',
-          role: 'patient',
-          gotAuthUser: !(supabaseSignUpErrorCode),
-          gotSession: supabaseSignUpGotToken,
-          supabaseSignUpErrorCode,
-          supabaseSignUpErrorMessage: (supabaseSignUpErrorMessage || '').substring(0, 220),
-          note: 'Required for backend commit da276d29: when this user logs in, supabase.auth.signInWithPassword() will return a live JWT access_token used as Authorization: Bearer header on /api/lab-results/mine and PDF endpoints. If gotAuthUser=false due to signup_disabled, admin must manually add user to Supabase Authentication > Users before PDF downloads will work for this account.',
-        });
-      } catch (signUpErr) {
-        supabaseSignUpErrorCode = 'registration_signup_threw';
-        supabaseSignUpErrorMessage = signUpErr?.message || String(signUpErr || '');
-        // eslint-disable-next-line no-console
-        console.log('[Forensics: registration:supabase-signup] threw (non-fatal — account already created in accounts+patients):', {
-          message: supabaseSignUpErrorMessage.substring(0, 220),
-        });
-      }
-
-      try {
-        const base = getApiBaseUrl();
-        const endpoints = [
-          `${base}/api/patients/login/otp/verify`,
-          `${base}/api/patient/login/otp/verify`,
-          `${base}/api/staff/login/otp/verify`,
-        ];
-        let p = null;
-        for (const ep of endpoints) {
-          try {
-            const res = await fetch(ep, {
-              method: 'POST',
-              headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                email: targetEmail,
-                password: String(userData.password),
-                otp: inputCode,
-                code: inputCode,
-              }),
-            });
-            const txt = await res.text().catch(() => '');
-            if (!res.ok) continue;
-            try { p = JSON.parse(txt); break; } catch (_) { p = { rawText: txt }; break; }
-          } catch (_) {}
-        }
-        if (p && typeof p === 'object') {
-          let t = '';
-          const candFields = ['sessionToken', 'session_token', 'token', 'accessToken', 'access_token', 'authToken', 'auth_token', 'jwt', 'bearer'];
-          for (const f of candFields) {
-            if (p[f] && typeof p[f] === 'string') { t = p[f]; break; }
-            const d = p.data;
-            if (d && typeof d === 'object' && d[f] && typeof d[f] === 'string') { t = d[f]; break; }
-          }
-          if (t) {
-            const wrapped = { sessionToken: t, email: targetEmail, source: 'registration:otp:verify', role: 'patient' };
-            await saveCurrentUser(wrapped);
-          }
-        }
-      } catch (_) {}
-
-      if (supabaseSignUpErrorCode === 'signup_disabled') {
-        Alert.alert(
-          "Account Created — Attention Needed!", 
-          "Your Pascualinga patient account was created successfully (you can log in now).\n\n" +
-          "However, Supabase Auth signups are currently DISABLED on this project.\n\n" +
-          "This means PDF Lab Results downloads will NOT work for your account until the administrator manually adds your email to the Supabase Auth Users dashboard.\n\n" +
-          "If you are the admin, go to:\n" +
-          "Supabase → Authentication → Users → Add user → enter email: " + targetEmail + " with your chosen password, and CHECK \"Email confirmed\".\n\n" +
-          "If you are a patient, message the clinic/developer to enable your Supabase Auth record. Thank you!",
-          [{ text: "Proceed to Login", onPress: () => navigation.replace('LoginScreen') }]
-        );
-      } else {
-        Alert.alert(
-          "Verified!", 
-          "Account created successfully. You may log in now.", 
-          [{ text: "Proceed to Login", onPress: () => navigation.replace('LoginScreen') }]
-        );
-      }
+      Alert.alert(
+        'Verified!',
+        'Account created successfully. You may log in now.',
+        [{ text: 'Proceed to Login', onPress: () => navigation.replace('LoginScreen') }]
+      );
     } catch (err) {
       Alert.alert("Database Error", err.message);
     } finally {
@@ -389,15 +305,15 @@ export default function OTPRequest({ route, navigation }) {
             </View>
             
             <Text style={styles.title}>Verify Your Email</Text>
-            <Text style={styles.subtitle}>Enter the 6-digit code we sent to{'\n'}<Text style={{fontWeight: '700', color: '#1E293B'}}>{userData.email}</Text></Text>
+            <Text style={styles.subtitle}>Enter the {recoveryMode ? '8-digit reset code' : '6-digit code'} we sent to{'\n'}<Text style={{fontWeight: '700', color: '#1E293B'}}>{userData.email}</Text></Text>
             
             <TextInput
               style={styles.otpInput}
-              placeholder="000000"
+              placeholder={recoveryMode ? '00000000' : '000000'}
               placeholderTextColor="#CBD5E1"
               keyboardType="numeric"
-              maxLength={6}
-              onChangeText={setUserOTP}
+              maxLength={recoveryMode ? 8 : 6}
+              onChangeText={(text) => setUserOTP(text.replace(/\D/g, '').slice(0, recoveryMode ? 8 : 6))}
               value={userOTP}
               autoFocus
             />

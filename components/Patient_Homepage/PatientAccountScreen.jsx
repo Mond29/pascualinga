@@ -197,27 +197,19 @@ export default function PatientAccountScreen() {
     setUpdating(true);
     try {
       const userEmail = await AsyncStorage.getItem('userEmail');
+      const normalizedEmail = `${userEmail || ''}`.trim().toLowerCase();
+      const { data: authData, error: verifyError } = await supabase.auth.signInWithPassword({
+        email: normalizedEmail,
+        password: currentPasswordInput,
+      });
 
-      // 1. Verify Current Password
-      const { data, error: verifyError } = await supabase
-        .from('accounts')
-        .select('password')
-        .eq('email', userEmail)
-        .eq('password', currentPasswordInput.trim())
-        .single();
-
-      if (verifyError || !data) {
+      if (verifyError || !authData?.session) {
         setErrors({ ...errors, currentPassword: 'Wrong current password' });
         Alert.alert('Error', 'Current password is incorrect.');
         return;
       }
 
-      // 2. Update to New Password
-      const { error: updateError } = await supabase
-        .from('accounts')
-        .update({ password: newPassword.trim() })
-        .eq('email', userEmail);
-
+      const { error: updateError } = await supabase.auth.updateUser({ password: newPassword.trim() });
       if (updateError) throw updateError;
 
       Alert.alert(
@@ -227,6 +219,7 @@ export default function PatientAccountScreen() {
           { 
             text: 'OK', 
             onPress: async () => {
+              await supabase.auth.signOut().catch(() => {});
               await AsyncStorage.clear();
               navigation.reset({
                 index: 0,
