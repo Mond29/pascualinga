@@ -562,7 +562,8 @@ export default function PatientRecordsScreen() {
       try {
         const apiBase = getApiBaseUrl();
         let apiLabResults = [];
-        let apiCallSucceededWith200 = false;
+        let supaLabResults = [];
+        let supabaseReadSucceeded = false;
         // Check auth session BEFORE attempting API call — show warning banner if missing
         try {
           const sess = await loadSessionTokenForPatient({ email });
@@ -572,19 +573,20 @@ export default function PatientRecordsScreen() {
             setAuthSessionMissing(false);
           }
         } catch (_) { /* ignore — just don't show banner */ }
-        if (apiBase) {
+        try {
+          supaLabResults = await fetchLabResultsFromSupabase({ email, take: 50 });
+          supabaseReadSucceeded = true;
+        } catch (e) {
+          const m = `${e?.message || e}`.trim();
+          if (m) console.log('Records: Supabase lab fetch failed:', m);
+        }
+        if ((!supabaseReadSucceeded || supaLabResults.length === 0) && apiBase) {
           try {
             apiLabResults = await fetchLabResultsMine({ email, name: userName, patientId, take: 50 });
-            // If we got here with NO exception thrown = API call completed successfully (200 OK)
-            // even if the result list is EMPTY (0 records). This means the backend has
-            // confirmed the user has ZERO lab records assigned. Do NOT fall back to Supabase
-            // local lab_results table in that case (avoids showing OTHER PATIENTS' global
-            // records that happen to live in the Supabase table without strict per-user RLS).
-            apiCallSucceededWith200 = true;
           } catch (e) {
             const m = `${e?.message || e}`.trim();
             if (m) {
-              console.log('Records: API lab fetch error (fallback to Supabase):', m);
+              console.log('Records: API lab fetch fallback failed:', m);
               const lower = `${m || ''}`.toLowerCase();
               if (lower.includes('authentication required') || lower.includes('sign in') || lower.includes('401') || lower.includes('unauthorized')) {
                 setAuthSessionMissing(true);
@@ -593,26 +595,6 @@ export default function PatientRecordsScreen() {
             apiLabResults = [];
           }
         }
-        let supaLabResults = [];
-        // ----------------------------------------------------------------
-        // CRITICAL PER-PATIENT PRIVACY FIX:
-        // Only use the Supabase local-lab_results fallback when the BACKEND
-        // API CALL ITSELF FAILED (network error, 500, unreachable).
-        // If the backend API returned HTTP 200 OK (even with 0 records =
-        // totalRawResults: 0), the backend is the source of truth. We MUST
-        // NOT merge in Supabase fallback rows in that scenario — otherwise
-        // brand new accounts (with no records) will see GLOBAL / OTHER
-        // PATIENTS' records from the pre-da276d29 Supabase table era.
-        // ----------------------------------------------------------------
-        if (!apiCallSucceededWith200) {
-          try {
-            supaLabResults = await fetchLabResultsFromSupabase({ email, take: 50 }).catch(() => []);
-          } catch (_) { supaLabResults = []; }
-        } else {
-          // Backend returned successfully — zero Supabase fallback.
-          supaLabResults = [];
-        }
-
         const seenIds = new Set();
         const merged = [];
         const apiCount = (apiLabResults || []).length;
@@ -623,7 +605,7 @@ export default function PatientRecordsScreen() {
           seenIds.add(id);
           merged.push({
             ...(row || {}),
-            _source: apiLabResults?.includes(row) ? 'backend-api-da276d29' : 'supabase-fallback',
+            _source: apiLabResults?.includes(row) ? 'api-fallback' : 'supabase-lab-results',
           });
         }
         const labResults = merged;
@@ -631,12 +613,12 @@ export default function PatientRecordsScreen() {
         // eslint-disable-next-line no-console
         console.log('[Forensics: lab:mine:merge]', {
           emailSanitized: email ? `${email.substring(0, 3)}***@***` : '',
-          apiCallSucceededWith200,
+          primarySource: 'Supabase lab_results filtered by patient_id and protected by RLS',
           apiCount,
           supaCount,
           mergedCount,
-          supabaseFallbackUsed: !apiCallSucceededWith200 && supaCount > 0,
-          note: 'Privacy rule: Supabase fallback is ONLY used when backend API call throws (network/5xx). If backend returns 200 (even empty list = user truly has 0 records), supaCount is forced to 0 to avoid leaking other patients global legacy records stored in the Supabase lab_results table pre-da276d29.',
+          apiFallbackUsed: supaCount === 0 && apiCount > 0,
+          note: 'Supabase lab_results is primary, filtered by the patient UUID from the matching patients row; use the API only when Supabase returns no rows or cannot be read.',
         });
         fromLabResults = (labResults || []).map((r, idx) => {
           const pdfUrl =
@@ -1348,70 +1330,23 @@ export default function PatientRecordsScreen() {
       {authSessionMissing && activeSection === 'Medical' ? (
         <View style={{
           marginHorizontal: 16,
-          marginTop: 12,
+          marginTop: 10,
           marginBottom: 4,
-          padding: 14,
-          borderRadius: 14,
-          backgroundColor: '#FEF2F2',
-          borderWidth: 1.5,
-          borderColor: '#F87171',
+          padding: 12,
+          borderRadius: 12,
+          backgroundColor: '#FFF7ED',
+          borderWidth: 1,
+          borderColor: '#FDBA74',
           flexDirection: 'row',
-          alignItems: 'flex-start',
+          alignItems: 'center',
           gap: 10,
-          elevation: 2,
-          shadowColor: '#7F1D1D',
-          shadowOffset: { width: 0, height: 2 },
-          shadowOpacity: 0.1,
-          shadowRadius: 4,
         }}>
-          <MaterialCommunityIcons name="alert-octagon" size={22} color="#B91C1C" style={{ marginTop: 1 }} />
-          <View style={{ flex: 1 }}>
-            <Text style={{ color: '#7F1D1D', fontWeight: '800', fontSize: 14, marginBottom: 4, letterSpacing: 0.2 }}>
-              ⚠️ NO SUPABASE SESSION — PDF download will fail!
-            </Text>
-            <Text style={{ color: '#7F1D1D', fontSize: 12.5, lineHeight: 18, marginBottom: 8 }}>
-              Walang Supabase access_token. Kaya ang /api/lab-results/mine ay nagre-return ng HTTP 401 "Authentication required", at ang mga lab result PDF URL ay lab-storage: (internal, NOT downloadable).
-            </Text>
-
-            <Text style={{ color: '#991B1B', fontSize: 12.5, lineHeight: 18, fontWeight: '800', marginBottom: 2 }}>
-              👤 FOR PATIENT USERS:
-            </Text>
-            <Text style={{ color: '#991B1B', fontSize: 12.5, lineHeight: 18, marginBottom: 10 }}>
-              Try: (1) Mag-LOG OUT muna (hamburger menu → Logout)  →  (2) Mag-LOGIN ULIT gamit ang same email + password.
-              {'\n'}Pagkatapos mag re-login, kung WALA PA RIN itong red banner = I-message mo ang clinic/admin para ma-fix ang Supabase Auth user mo gamit ang 2 options sa ibaba.
-            </Text>
-
-            <Text style={{ color: '#7F1D1D', fontSize: 12.5, lineHeight: 18, fontWeight: '800', marginBottom: 3 }}>
-              🛠️ FOR ADMIN / DEVELOPER — 2 WAYS TO FIX PERMANENTLY (applies to ALL ~10 existing accounts):
-            </Text>
-            <Text style={{ color: '#991B1B', fontSize: 12.5, lineHeight: 18, marginBottom: 2, fontWeight: '700' }}>
-              OPTION A — BULK SEED MANUAL SA DASHBOARD (RECOMMENDED, PINAKA-SECURE):
-            </Text>
-            <Text style={{ color: '#991B1B', fontSize: 12, lineHeight: 17.5, marginBottom: 8 }}>
-              Supabase → Authentication → Users → <Text style={{fontWeight:'700'}}>Add user</Text>
-              {'\n'}• <Text style={{fontWeight:'700'}}>Email:</Text> gamitin ang EXACT email mula sa `accounts` table (case sensitive!)
-              {'\n'}• <Text style={{fontWeight:'700'}}>Password:</Text> EXACT na password din na naka-store sa `accounts` table (para match ang login credentials)
-              {'\n'}• ✅ <Text style={{fontWeight:'700'}}>CHECK ang "Email confirmed"</Text> (huwag gagamit ng email confirmation link)
-              {'\n'}• Repeat para sa LAHAT ng ~10 existing patient/staff accounts.
-              {'\n'}• Signups REMAIN DISABLED after. Pinaka-safe for production — walang spam account.
-            </Text>
-
-            <Text style={{ color: '#991B1B', fontSize: 12.5, lineHeight: 18, marginBottom: 2, fontWeight: '700' }}>
-              OPTION B — TEMP ENABLE SIGNUPS (FASTER KUNG MARAMI ANG USERS):
-            </Text>
-            <Text style={{ color: '#991B1B', fontSize: 12, lineHeight: 17.5, marginBottom: 8 }}>
-              Supabase → Authentication → Configuration → <Text style={{fontWeight:'700'}}>Sign In / Providers</Text> → Email → Settings → <Text style={{fontWeight:'700'}}>TURN ON "Allow user signups"</Text> → Save.
-              {'\n'}Then sabihin sa LAHAT ng existing users: <Text style={{fontWeight:'700'}}>"Logout → Login ONE TIME lang"</Text> (awtomatikong gagawa ang LoginScreen ng Supabase Auth user nila via auto-signUp).
-              {'\n'}Pagkatapos ng 1-2 days (pag lahat nakapag-login na), <Text style={{fontWeight:'700'}}>DISABLE ULIT ANG SIGNUPS</Text> para iwas spam.
-            </Text>
-
-            <Text style={{ color: '#B91C1C', fontSize: 12, lineHeight: 17, marginTop: 4, fontStyle: 'italic' }}>
-              ⚡ Future-proofing note: The "Create Account" (OTPrequest.jsx) registration flow now calls supabase.auth.signUp() automatically. So NEW users registering after today will auto-get a Supabase Auth user — no manual seed needed anymore (as long as signups are enabled, or admin provisions them).
-            </Text>
-          </View>
+          <MaterialCommunityIcons name="file-alert-outline" size={20} color="#C2410C" />
+          <Text style={{ flex: 1, color: '#7C2D12', fontSize: 13, lineHeight: 18 }}>
+            Lab result files are unavailable for this account right now. Please contact the clinic for help.
+          </Text>
         </View>
       ) : null}
-
       {activeSection === 'Medical' ? (
         <>
           <View style={styles.medicalHeaderBlock}>

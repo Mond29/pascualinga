@@ -4,8 +4,8 @@ import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system';
+import { supabase } from '../../../lib/supabase';
 
-const SCHEME_RE = /^([a-zA-Z][a-zA-Z0-9+\-.]*):/;
 const HTTPS_RE = /^https?:\/\//i;
 const URL_FLAT_KEYS = [
   'pdfUrl', 'fileUrl', 'file_url', 'pdf_url',
@@ -15,20 +15,7 @@ const URL_FLAT_KEYS = [
   'document_url', 'documentUrl',
   'link', 'url',
 ];
-const FORBIDDEN_PREFIXES = ['lab-storage:', 'lab-local:', 'storage-local:', 'internal:', 'db:', 'storage:'];
-
-const safeJsonParse = (text) => {
-  try { return text ? JSON.parse(text) : null; } catch (_) { return null; }
-};
-
 const isHttpLike = (s) => typeof s === 'string' && HTTPS_RE.test(`${s || ''}`.trim());
-
-const isForbidden = (s) => {
-  if (!s || typeof s !== 'string') return true;
-  const t = `${s}`.trim().toLowerCase();
-  for (const bad of FORBIDDEN_PREFIXES) if (t.startsWith(bad)) return true;
-  return false;
-};
 
 const pickHttpsUrl = (obj) => {
   if (!obj || typeof obj !== 'object') return '';
@@ -94,7 +81,31 @@ const sanitizeFilename = (raw) => {
 
 const safeUrlPreview = (url) => {
   if (!url) return '';
-  return `${url || ''}`.replace(/(\/mobile\/)[^/]+(\/[^/]+\.pdf)/i, '$1{signed-token}$2');
+  return `${url || ''}`
+    .replace(/(\/mobile\/)[^/]+(\/[^/]+\.pdf)/i, '$1{signed-token}$2')
+    .replace(/([?&]token=)[^&]+/gi, '$1{redacted}');
+};
+
+const findSupabaseStorageRef = (root) => {
+  const seen = new Set();
+  const visit = (value, depth = 0) => {
+    if (depth > 8 || value === null || value === undefined) return null;
+    if (typeof value === 'string') {
+      const match = value.trim().match(/^lab-storage:\/*([^/]+)\/(.+)$/i);
+      if (!match) return null;
+      const bucket = match[1].trim();
+      const path = match[2].trim().replace(/^\/+/, '');
+      return bucket && path ? { bucket, path } : null;
+    }
+    if (typeof value !== 'object' || seen.has(value)) return null;
+    seen.add(value);
+    for (const nested of Object.values(value)) {
+      const found = visit(nested, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  };
+  return visit(root);
 };
 
 export default function Laboratory() {
@@ -144,11 +155,75 @@ export default function Laboratory() {
   const openPdf = useCallback(async () => {
     setResolving(true);
     try {
-      // ===== RULE 1 (per latest backend spec): NO FRESH GET /api/lab-results/{id} call =====
-      // The signed HTTPS PDF URL is already returned in the /mine Records list API response.
-      // We ONLY use the URL from doc params (fields: url, pdfUrl, fileUrl, signed_url, raw etc.)
-      // NO Authorization header is needed for the signed PDF URL itself.
-      const targetUrl = extractHttpsUrl(doc || {});
+      // Prefer a ready HTTPS URL from the record. If Supabase returned a private
+      // storage reference, exchange it for a short-lived URL through Storage RLS.
+      let targetUrl = extractHttpsUrl(doc || {});
+      let storageSignFailed = false;
+      let storageSignErrorMessage = '';
+
+      // Lab result rows may store a private Supabase Storage reference instead
+      // of a ready-to-use URL (for example lab-storage:lab-results/<object>). Ask
+      // Storage for a short-lived signed URL using the current user's JWT; the
+      // bucket's existing Storage RLS policies remain in force.
+      if (!targetUrl) {
+        const storageRef = findSupabaseStorageRef(doc || {});
+        if (storageRef) {
+          const storagePaths = [storageRef.path];
+          // Some existing lab result rows omit the `lab-results/` directory
+          // that is present inside the Storage bucket. Preserve the exact
+          // stored path as first choice, then retry that known directory layout
+          // only when the first lookup reports a missing object.
+          if (!storageRef.path.toLowerCase().startsWith('lab-results/')) {
+            storagePaths.push(`lab-results/${storageRef.path}`);
+          }
+
+          const storageBuckets = [storageRef.bucket];
+          // Existing lab result rows can still name the legacy/public bucket,
+          // while the uploaded object has since been placed in the private
+          // bucket. Retry there only after the referenced bucket/path is missing.
+          if (storageRef.bucket.toLowerCase() === 'lab-results') {
+            storageBuckets.push('private-lab-results');
+          }
+
+          let signedData = null;
+          let signError = null;
+          for (const bucket of storageBuckets) {
+            for (const storagePath of storagePaths) {
+              const result = await supabase.storage
+                .from(bucket)
+                .createSignedUrl(storagePath, 10 * 60);
+              signedData = result.data;
+              signError = result.error;
+              if (!signError) break;
+
+              const message = `${signError.message || signError}`.toLowerCase();
+              const isMissingObject = signError.statusCode === '404'
+                || signError.status === 404
+                || message.includes('object not found')
+                || message.includes('not found');
+              if (!isMissingObject) break;
+            }
+            if (!signError || signError.statusCode !== '404'
+              && signError.status !== 404
+              && !`${signError.message || signError}`.toLowerCase().includes('object not found')
+              && !`${signError.message || signError}`.toLowerCase().includes('not found')) {
+              break;
+            }
+          }
+          if (signError) {
+            storageSignFailed = true;
+            storageSignErrorMessage = `${signError.message || signError}`.trim();
+            console.log('[Lab:download] Supabase Storage could not sign the result file:', {
+              labResultId,
+              bucket: storageRef.bucket,
+              message: storageSignErrorMessage,
+              code: signError.statusCode || signError.code || '',
+            });
+          } else {
+            targetUrl = `${signedData?.signedUrl || ''}`.trim();
+          }
+        }
+      }
 
       // eslint-disable-next-line no-console
       console.log('[Lab:download] Extracting signed PDF URL from Records list passed doc:', {
@@ -158,33 +233,14 @@ export default function Laboratory() {
       });
 
       if (!targetUrl || !isHttpLike(targetUrl)) {
-        // Show exact debug info to user so they can send to backend team
-        const allFlatKeys = doc && typeof doc === 'object' ? Object.keys(doc).filter(k => k !== 'raw' && k !== 'normalizedRaw') : [];
-        const rawKeys = doc?.raw && typeof doc.raw === 'object' ? Object.keys(doc.raw).slice(0, 30) : [];
-        const badPrefixes = [];
-        for (const k of URL_FLAT_KEYS) {
-          const v = doc?.[k];
-          if (typeof v === 'string' && isForbidden(v)) badPrefixes.push(`${k}=${v.slice(0, 60)}`);
-        }
-        if (doc?.raw && typeof doc.raw === 'object') {
-          for (const k of URL_FLAT_KEYS) {
-            const v = doc.raw[k];
-            if (typeof v === 'string' && isForbidden(v)) badPrefixes.push(`raw.${k}=${v.slice(0, 60)}`);
-          }
-        }
-        const lines = [];
-        lines.push(`Lab Result ID: ${labResultId || 'n/a'}`);
-        lines.push('');
-        lines.push('Backend Records list did not include a signed HTTPS PDF URL for this result.');
-        lines.push('Expected: backend /api/lab-results/mine must return fields: url, pdfUrl, fileUrl, signed_url, or pdf_url as HTTPS like https://api.pascualinga.com/api/lab-results/file/mobile/{signed-token}/22.pdf');
-        lines.push('');
-        lines.push(`Scanned document fields: ${allFlatKeys.join(', ') || '(none)'}`);
-        if (rawKeys.length) lines.push(`Raw API JSON keys: ${rawKeys.join(', ')}`);
-        if (badPrefixes.length) lines.push(`\n⚠ Non-HTTPS internal refs found (NOT usable — backend must convert these first):\n${badPrefixes.join('\n')}`);
-        Alert.alert('PDF Not Available', lines.join('\n'));
+        Alert.alert(
+          'PDF unavailable',
+          storageSignFailed
+            ? `We could not create a secure download link. ${storageSignErrorMessage ? `Storage error: ${storageSignErrorMessage}. ` : ''}Please contact the clinic${labResultId ? ` and mention result ID ${labResultId}` : ''}.`
+            : `We could not open this lab result because its secure file link is missing. Please contact the clinic${labResultId ? ` and mention result ID ${labResultId}` : ''}.`,
+        );
         return;
       }
-
       // ===== RULE 2 (per latest backend spec): Download exact URL via FileSystem → Share local =====
       // eslint-disable-next-line no-console
       console.log('[Lab:download] Starting FileSystem download for signed PDF URL:', {

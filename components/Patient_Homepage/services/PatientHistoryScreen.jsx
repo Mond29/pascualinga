@@ -4,6 +4,7 @@ import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../../../lib/supabase';
+import { filterAppointmentsSinceAccountCreation } from '../../../lib/appointmentVisibility';
 
 export default function PatientHistoryScreen({ embedded = false }) {
   const THEME_ORANGE = '#DA7705';
@@ -215,8 +216,13 @@ export default function PatientHistoryScreen({ embedded = false }) {
 
       const localCancelled = await loadLocalCancelledSet(email);
 
-      const accountRes = await supabase.from('accounts').select('id').eq('email', email).maybeSingle();
+      const accountRes = await supabase.from('accounts').select('id, created_at').eq('email', email).maybeSingle();
       if (accountRes.error) throw accountRes.error;
+      const accountCreatedAt = `${accountRes.data?.created_at || ''}`;
+      if (!Number.isFinite(Date.parse(accountCreatedAt))) {
+        setHistoryItems([]);
+        return;
+      }
       const patientId = accountRes.data?.id || '';
 
       const fetchApprovalRequests = async () => {
@@ -226,6 +232,7 @@ export default function PatientHistoryScreen({ embedded = false }) {
           supabase
             .from('appointment_approval_requests')
             .select(selectCols)
+            .gte('created_at', accountCreatedAt)
             .order('created_at', { ascending: false });
 
         const tryFetch = async (builder) => {
@@ -263,8 +270,8 @@ export default function PatientHistoryScreen({ embedded = false }) {
       };
 
       const [serviceRes, apptRes, approvalRes] = await Promise.all([
-        supabase.from('service_appointment').select('*').eq('patient_email', email).order('created_at', { ascending: false }).limit(500),
-        supabase.from('appointments').select('*').eq('email', email).order('created_at', { ascending: false }).limit(500),
+        supabase.from('service_appointment').select('*').eq('patient_email', email).gte('created_at', accountCreatedAt).order('created_at', { ascending: false }).limit(500),
+        supabase.from('appointments').select('*').eq('email', email).gte('created_at', accountCreatedAt).order('created_at', { ascending: false }).limit(500),
         fetchApprovalRequests(),
       ]);
 
@@ -272,7 +279,11 @@ export default function PatientHistoryScreen({ embedded = false }) {
       if (apptRes.error) throw apptRes.error;
       if (approvalRes.error) throw approvalRes.error;
 
-      const fromService = (serviceRes.data || []).map((b, idx) => {
+      const currentServiceRows = filterAppointmentsSinceAccountCreation(serviceRes.data || [], accountCreatedAt);
+      const currentAppointmentRows = filterAppointmentsSinceAccountCreation(apptRes.data || [], accountCreatedAt);
+      const currentApprovalRows = filterAppointmentsSinceAccountCreation(approvalRes?.data || [], accountCreatedAt);
+
+      const fromService = currentServiceRows.map((b, idx) => {
         const createdAt = typeof b?.created_at === 'string' && !Number.isNaN(Date.parse(b.created_at)) ? Date.parse(b.created_at) : Date.now() - idx * 1000;
         const stable = appointmentStableKey(`${b?.appointment_date || ''}`.trim(), `${b?.appointment_time || ''}`.trim());
         return {
@@ -291,7 +302,7 @@ export default function PatientHistoryScreen({ embedded = false }) {
         };
       });
 
-      const fromAppointments = (apptRes.data || []).map((b, idx) => {
+      const fromAppointments = currentAppointmentRows.map((b, idx) => {
         const createdAt = typeof b?.created_at === 'string' && !Number.isNaN(Date.parse(b.created_at)) ? Date.parse(b.created_at) : Date.now() - idx * 1000;
         const modeRaw = `${b?.consultation_mode || ''}`.toLowerCase().trim();
         const isVideo = modeRaw === 'video' || normalizeText(b?.service_type || b?.reason).includes('video');
@@ -312,7 +323,7 @@ export default function PatientHistoryScreen({ embedded = false }) {
         };
       });
 
-      const fromApprovalRequests = (approvalRes.data || []).map((b, idx) => {
+      const fromApprovalRequests = currentApprovalRows.map((b, idx) => {
         const createdAt = typeof b?.created_at === 'string' && !Number.isNaN(Date.parse(b.created_at)) ? Date.parse(b.created_at) : Date.now() - idx * 1000;
         const reason = `${b?.reason || ''}`.trim();
         const isVideo = normalizeText(reason).includes('payref:') || normalizeText(reason).includes('[video]') || normalizeText(reason).includes('video');

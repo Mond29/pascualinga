@@ -119,9 +119,9 @@ const RegisterStyle = StyleSheet.create({
   birthdayRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     width: '100%',
     marginBottom: 18,
+    gap: 8,
   },
 
   birthdayDropdownWrapper: {
@@ -130,12 +130,21 @@ const RegisterStyle = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: '#FED7AA',
     height: 56,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
+    minWidth: 0,
+    overflow: 'visible',
   },
 
   // Address Section Dropdowns
   dropdown: {
     flex: 1,
+    height: '100%',
+    color: '#1E293B',
+    paddingHorizontal: 0,
+  },
+
+  birthdayDropdown: {
+    width: '100%',
     height: '100%',
     color: '#1E293B',
     paddingHorizontal: 0,
@@ -156,6 +165,42 @@ const RegisterStyle = StyleSheet.create({
   itemTextStyle: {
     fontSize: 14,
     color: '#1E293B',
+  },
+
+  birthdayItemTextStyle: {
+    fontSize: 12,
+    color: '#1E293B',
+    width: '100%',
+    includeFontPadding: false,
+  },
+
+  birthdayDropdownMenu: {
+    borderRadius: 14,
+    marginTop: 4,
+    elevation: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.14,
+    shadowRadius: 12,
+    overflow: 'hidden',
+  },
+
+  birthdayDropdownItem: {
+    minHeight: 44,
+    paddingHorizontal: 8,
+    justifyContent: 'center',
+  },
+
+  birthdaySearchInput: {
+    height: 42,
+    fontSize: 12,
+    color: '#1E293B',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#DA7705',
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    margin: 6,
   },
 
   containerStyle: {

@@ -10,7 +10,7 @@ import { supabase } from '../../lib/supabase';
 import emailjs from '@emailjs/react-native';
 import RegisterStyle from '../../styles/RegisterStyles';
 import { Dropdown } from 'react-native-element-dropdown';
-import { phLocations } from '../../lib/ph_locations';
+import { PH_PROVINCE_REGION_LIST, PH_PROVINCE_REGIONS, phLocations } from '../../lib/ph_locations';
 
 export default function Registration({ navigation }) {
   // --- States ---
@@ -87,93 +87,10 @@ export default function Registration({ navigation }) {
     }
   };
 
-  const PH_PROVINCE_REGION_LIST = [
-    'NCR',
-    'Abra',
-    'Agusan del Norte',
-    'Agusan del Sur',
-    'Aklan',
-    'Albay',
-    'Antique',
-    'Apayao',
-    'Aurora',
-    'Basilan',
-    'Bataan',
-    'Batanes',
-    'Batangas',
-    'Benguet',
-    'Biliran',
-    'Bohol',
-    'Bukidnon',
-    'Bulacan',
-    'Cagayan',
-    'Camarines Norte',
-    'Camarines Sur',
-    'Camiguin',
-    'Capiz',
-    'Catanduanes',
-    'Cavite',
-    'Cebu',
-    'Compostela Valley',
-    'Cotabato',
-    'Davao de Oro',
-    'Davao del Norte',
-    'Davao del Sur',
-    'Davao Occidental',
-    'Davao Oriental',
-    'Dinagat Islands',
-    'Eastern Samar',
-    'Guimaras',
-    'Ifugao',
-    'Ilocos Norte',
-    'Ilocos Sur',
-    'Iloilo',
-    'Isabela',
-    'Kalinga',
-    'La Union',
-    'Laguna',
-    'Lanao del Norte',
-    'Lanao del Sur',
-    'Leyte',
-    'Maguindanao',
-    'Marinduque',
-    'Masbate',
-    'Misamis Occidental',
-    'Misamis Oriental',
-    'Mountain Province',
-    'Negros Occidental',
-    'Negros Oriental',
-    'Northern Samar',
-    'Nueva Ecija',
-    'Nueva Vizcaya',
-    'Occidental Mindoro',
-    'Oriental Mindoro',
-    'Palawan',
-    'Pampanga',
-    'Pangasinan',
-    'Quezon',
-    'Quirino',
-    'Rizal',
-    'Romblon',
-    'Samar',
-    'Sarangani',
-    'Siquijor',
-    'Sorsogon',
-    'South Cotabato',
-    'Southern Leyte',
-    'Sultan Kudarat',
-    'Sulu',
-    'Surigao del Norte',
-    'Surigao del Sur',
-    'Tarlac',
-    'Tawi-Tawi',
-    'Zambales',
-    'Zamboanga del Norte',
-    'Zamboanga del Sur',
-    'Zamboanga Sibugay',
-  ];
-
-  const provinceData = PH_PROVINCE_REGION_LIST.map((p) => ({ label: p, value: p }));
+  const provinceData = PH_PROVINCE_REGION_LIST.map((p) => ({
+    label: p === 'NCR' ? p : `${p} — ${PH_PROVINCE_REGIONS[p] || 'BARMM'}`,
+    value: p,
+  }));
 
   const [cityData, setCityData] = useState([]);
   const [barangayData, setBarangayData] = useState([]);
@@ -521,13 +438,21 @@ export default function Registration({ navigation }) {
                 <View style={{ width: '100%' }}>
                   <Text style={RegisterStyle.label}>Birthday *</Text>
                   <View style={RegisterStyle.birthdayRow}>
-                    <View style={[RegisterStyle.birthdayDropdownWrapper, { flex: 2 }]}>
+                    <View style={[RegisterStyle.birthdayDropdownWrapper, { flex: 1.25 }]}>
                       <Dropdown
-                        style={RegisterStyle.dropdown}
+                        style={RegisterStyle.birthdayDropdown}
                         placeholderStyle={RegisterStyle.placeholderStyle}
                         selectedTextStyle={RegisterStyle.selectedTextStyle}
-                        itemTextStyle={RegisterStyle.itemTextStyle}
-                        containerStyle={RegisterStyle.containerStyle}
+                        selectedTextProps={{ numberOfLines: 1, ellipsizeMode: 'clip' }}
+                        itemTextStyle={RegisterStyle.birthdayItemTextStyle}
+                        renderItem={(item) => (
+                          <Text style={RegisterStyle.birthdayItemTextStyle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+                            {item.label}
+                          </Text>
+                        )}
+                        itemContainerStyle={RegisterStyle.birthdayDropdownItem}
+                        containerStyle={RegisterStyle.birthdayDropdownMenu}
+                        maxHeight={320}
                         iconStyle={RegisterStyle.iconStyle}
                         data={months}
                         labelField="label"
@@ -537,13 +462,21 @@ export default function Registration({ navigation }) {
                         onChange={item => handleBirthdayChange('month', item.value)}
                       />
                     </View>
-                    <View style={[RegisterStyle.birthdayDropdownWrapper, { flex: 1.2, marginHorizontal: 8 }]}>
+                    <View style={[RegisterStyle.birthdayDropdownWrapper, { flex: 0.78 }]}>
                       <Dropdown
-                        style={RegisterStyle.dropdown}
+                        style={RegisterStyle.birthdayDropdown}
                         placeholderStyle={RegisterStyle.placeholderStyle}
                         selectedTextStyle={RegisterStyle.selectedTextStyle}
-                        itemTextStyle={RegisterStyle.itemTextStyle}
-                        containerStyle={RegisterStyle.containerStyle}
+                        selectedTextProps={{ numberOfLines: 1, ellipsizeMode: 'clip' }}
+                        itemTextStyle={RegisterStyle.birthdayItemTextStyle}
+                        renderItem={(item) => (
+                          <Text style={RegisterStyle.birthdayItemTextStyle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+                            {item.label}
+                          </Text>
+                        )}
+                        itemContainerStyle={RegisterStyle.birthdayDropdownItem}
+                        containerStyle={RegisterStyle.birthdayDropdownMenu}
+                        maxHeight={320}
                         iconStyle={RegisterStyle.iconStyle}
                         data={days}
                         labelField="label"
@@ -553,14 +486,22 @@ export default function Registration({ navigation }) {
                         onChange={item => handleBirthdayChange('day', item.value)}
                       />
                     </View>
-                    <View style={[RegisterStyle.birthdayDropdownWrapper, { flex: 1.5 }]}>
+                    <View style={[RegisterStyle.birthdayDropdownWrapper, { flex: 1.05 }]}>
                       <Dropdown
-                        style={RegisterStyle.dropdown}
+                        style={RegisterStyle.birthdayDropdown}
                         placeholderStyle={RegisterStyle.placeholderStyle}
                         selectedTextStyle={RegisterStyle.selectedTextStyle}
-                        itemTextStyle={RegisterStyle.itemTextStyle}
-                        containerStyle={RegisterStyle.containerStyle}
-                        inputSearchStyle={RegisterStyle.inputSearchStyle}
+                        selectedTextProps={{ numberOfLines: 1, ellipsizeMode: 'clip' }}
+                        itemTextStyle={RegisterStyle.birthdayItemTextStyle}
+                        renderItem={(item) => (
+                          <Text style={RegisterStyle.birthdayItemTextStyle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+                            {item.label}
+                          </Text>
+                        )}
+                        itemContainerStyle={RegisterStyle.birthdayDropdownItem}
+                        containerStyle={RegisterStyle.birthdayDropdownMenu}
+                        maxHeight={320}
+                        inputSearchStyle={RegisterStyle.birthdaySearchInput}
                         iconStyle={RegisterStyle.iconStyle}
                         data={years}
                         search
@@ -652,6 +593,9 @@ export default function Registration({ navigation }) {
               <Text style={RegisterStyle.sectionTitle}>Permanent Address</Text>
 
               <Text style={RegisterStyle.label}>Province / Region</Text>
+              <Text style={{ color: '#64748B', fontSize: 11, marginBottom: 6 }}>
+                Location data: PSA Philippine Standard Geographic Code (PSGC), 2026.
+              </Text>
               <View style={[RegisterStyle.inputWrapper, errors.province && RegisterStyle.inputErrorBorder]}>
                 <Dropdown
                   style={RegisterStyle.dropdown}
@@ -665,7 +609,7 @@ export default function Registration({ navigation }) {
                   search
                   labelField="label"
                   valueField="value"
-                  placeholder="Select Province"
+                  placeholder="Select Province / Region"
                   searchPlaceholder="Search..."
                   value={formData.province}
                   onChange={item => handleChange('province', item.value)}
@@ -689,7 +633,7 @@ export default function Registration({ navigation }) {
                     disable={!formData.province}
                     labelField="label"
                     valueField="value"
-                    placeholder="Select City"
+                    placeholder="Select City/Municipality"
                     searchPlaceholder="Search..."
                     value={formData.city}
                     onChange={(item) => handleChange('city', item.value)}
@@ -748,7 +692,7 @@ export default function Registration({ navigation }) {
                   <View style={[RegisterStyle.inputWrapper, errors.zipCode && RegisterStyle.inputErrorBorder]}>
                     <TextInput 
                       value={formData.zipCode} 
-                      editable={!!formData.city && !provinceHasDataset}
+                      editable={!!formData.city}
                       placeholder="Zip"
                       placeholderTextColor="#94A3B8"
                       keyboardType="numeric"

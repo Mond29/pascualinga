@@ -3,6 +3,7 @@ import { View, Text, FlatList, TouchableOpacity, SafeAreaView, StyleSheet, Scrol
 import { Feather, MaterialCommunityIcons, FontAwesome5 } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../../lib/supabase';
+import { filterAppointmentsSinceAccountCreation } from '../../lib/appointmentVisibility';
 import PatientHomepageStyles from '../../styles/PatientStyles/PatientHomepageStyles';
 import PatientSideMenu from './PatientSideMenu';
 import PatientHeader from './PatientHeader';
@@ -178,9 +179,15 @@ export default function PatientHomepage({ navigation }) {
       // 1. Get current user's name + id
       const { data: accountData } = await supabase
         .from('accounts')
-        .select('id, name')
+        .select('id, name, created_at')
         .eq('email', email)
         .single();
+
+      if (!Number.isFinite(Date.parse(accountData?.created_at || ''))) {
+        setAppointments([]);
+        setCurrentPage(1);
+        return;
+      }
       
       const userName = accountData?.name || '';
       const userId = accountData?.id || '';
@@ -209,6 +216,7 @@ export default function PatientHomepage({ navigation }) {
             .select(selectCols)
             .neq('status', 'Declined')
             .neq('status', 'Cancelled')
+            .gte('created_at', accountData.created_at)
             .order('created_at', { ascending: false });
 
         const chunks = [];
@@ -246,18 +254,24 @@ export default function PatientHomepage({ navigation }) {
           .from('service_appointment')
           .select('*')
           .eq('patient_email', email)
+          .gte('created_at', accountData.created_at)
           .neq('status', 'Declined'),
         supabase
           .from('appointments')
           .select('*')
-          .eq('email', email),
+          .eq('email', email)
+          .gte('created_at', accountData.created_at),
         fetchApprovalRequests(),
       ]);
+
+      const currentAccountPending = filterAppointmentsSinceAccountCreation(pendingRes.data || [], accountData.created_at);
+      const currentAccountApproved = filterAppointmentsSinceAccountCreation(approvedRes.data || [], accountData.created_at);
+      const currentAccountApprovals = filterAppointmentsSinceAccountCreation(approvalRes?.data || [], accountData.created_at);
       
       let combined = [];
 
-      if (pendingRes.data) {
-        combined = [...combined, ...pendingRes.data.map(app => ({
+      if (currentAccountPending.length) {
+        combined = [...combined, ...currentAccountPending.map(app => ({
           id: app.id,
           time: app.appointment_time,
           date: app.appointment_date,
@@ -285,7 +299,7 @@ export default function PatientHomepage({ navigation }) {
           return null;
         };
 
-        const items = (approvalRes.data || [])
+        const items = currentAccountApprovals
           .filter((r) => r?.id)
           .filter((r) => `${r.status || ''}`.toLowerCase().includes('approved') ? !approvalIsVideoLike(r.reason) : true)
           .map((r) => {
@@ -310,8 +324,8 @@ export default function PatientHomepage({ navigation }) {
         combined = [...combined, ...items];
       }
 
-      if (approvedRes.data) {
-        combined = [...combined, ...(approvedRes.data || []).map(app => ({
+      if (currentAccountApproved.length) {
+        combined = [...combined, ...currentAccountApproved.map(app => ({
           id: app.id,
           time: app.appointment_time,
           date: app.appointment_date,
@@ -326,6 +340,8 @@ export default function PatientHomepage({ navigation }) {
       setAppointments(combined);
     } catch (err) {
       console.log("Error fetching appointments:", err);
+      setAppointments([]);
+      setCurrentPage(1);
     }
   };
 

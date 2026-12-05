@@ -14,6 +14,7 @@ import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../../lib/supabase';
+import { filterAppointmentsSinceAccountCreation } from '../../lib/appointmentVisibility';
 import PatientHeader from './PatientHeader';
 import PatientSideMenu from './PatientSideMenu';
 
@@ -425,9 +426,14 @@ export default function PatientActivityScreen() {
       // Get user ID and Name for filtering
       const { data: userData } = await supabase
         .from('accounts')
-        .select('id, name')
+        .select('id, name, created_at')
         .eq('email', email)
         .single();
+
+      if (!Number.isFinite(Date.parse(userData?.created_at || ''))) {
+        setActivities(normalizeActivities([]));
+        return;
+      }
 
       const userName = sanitizeText(userData?.name, 120) || email;
 
@@ -465,6 +471,7 @@ export default function PatientActivityScreen() {
           let q = supabase
             .from('appointment_approval_requests')
             .select(selectCols)
+            .gte('created_at', userData.created_at)
             .order('created_at', { ascending: false });
 
           if (Array.isArray(statusIn) && statusIn.length) q = q.in('status', statusIn);
@@ -503,7 +510,7 @@ export default function PatientActivityScreen() {
 
       const pendingRes = await fetchApprovalRequestRows({ statusIn: pendingStatuses });
       if (!pendingRes.error && pendingRes.data) {
-        pendingActivities = (pendingRes.data || [])
+        pendingActivities = filterAppointmentsSinceAccountCreation(pendingRes.data || [], userData.created_at)
           .filter((b) => b?.id && !deletedSet.has(`pending-${b.id}`))
           .map((b, idx) =>
             buildActivityFromBooking(
@@ -535,11 +542,12 @@ export default function PatientActivityScreen() {
         .from('appointments')
         .select('*')
         .eq('email', email)
+        .gte('created_at', userData.created_at)
         .order('created_at', { ascending: false });
 
       if (approvedError) throw approvedError;
 
-      const approvedActivities = (approvedData || [])
+      const approvedActivities = filterAppointmentsSinceAccountCreation(approvedData || [], userData.created_at)
         .filter((b) => {
           return b?.id && !deletedSet.has(`approved-${b.id}`);
         })
@@ -554,7 +562,7 @@ export default function PatientActivityScreen() {
 
       // 3. Fetch approved (non-video) approvals from appointment_approval_requests
       const approvedReqRes = await fetchApprovalRequestRows({ statusEq: 'Approved' });
-      const approvedRequestActivities = (approvedReqRes.data || [])
+      const approvedRequestActivities = filterAppointmentsSinceAccountCreation(approvedReqRes.data || [], userData.created_at)
         .filter((b) => b?.id && !deletedSet.has(`approvedreq-${b.id}`))
         .filter((b) => !approvalIsVideoLike(b?.reason))
         .map((b, idx) =>
@@ -695,9 +703,12 @@ export default function PatientActivityScreen() {
         );
       };
 
-      (approvedReqRes.data || []).forEach((row, idx) => addAssignedActivity(row, 'req', idx));
-      (pendingRes.data || []).forEach((row, idx) => addAssignedActivity(row, 'pending', idx));
-      (approvedData || []).forEach((row, idx) => addAssignedActivity(row, 'appt', idx));
+      filterAppointmentsSinceAccountCreation(approvedReqRes.data || [], userData.created_at)
+        .forEach((row, idx) => addAssignedActivity(row, 'req', idx));
+      filterAppointmentsSinceAccountCreation(pendingRes.data || [], userData.created_at)
+        .forEach((row, idx) => addAssignedActivity(row, 'pending', idx));
+      filterAppointmentsSinceAccountCreation(approvedData || [], userData.created_at)
+        .forEach((row, idx) => addAssignedActivity(row, 'appt', idx));
 
       if (nextAssignedSeen.size !== assignedSeen.size) {
         AsyncStorage.setItem(assignedSeenKey, JSON.stringify(Array.from(nextAssignedSeen))).catch(() => {});

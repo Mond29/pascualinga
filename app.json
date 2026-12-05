@@ -2,6 +2,7 @@
   "expo": {
     "name": "Pascualinga",
     "slug": "Pascualinga",
+    "icon": "./assets/pgh_logo.png",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",

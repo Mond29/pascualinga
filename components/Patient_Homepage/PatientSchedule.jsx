@@ -6,6 +6,7 @@ import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/nativ
 import PatientHomepageStyles from '../../styles/PatientStyles/PatientHomepageStyles';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../../lib/supabase';
+import { filterAppointmentsSinceAccountCreation } from '../../lib/appointmentVisibility';
 import PatientSideMenu from './PatientSideMenu';
 import PatientHeader from './PatientHeader';
 
@@ -358,18 +359,25 @@ export default function PatientSchedule() {
       activeEmailRef.current = email;
 
       // 1. Get current user's data from accounts table. Wrap 42703-safe.
+      let accountCreatedAt = '';
       try {
         const { data: accountData } = await supabase
           .from('accounts')
-          .select('id, name')
+          .select('id, name, created_at')
           .eq('email', email)
           .limit(1)
           .maybeSingle();
         if (accountData) setUserData(accountData);
+        accountCreatedAt = `${accountData?.created_at || ''}`;
         if (accountData?.id) {
           try { await AsyncStorage.setItem(`patientId:${`${email}`.trim().toLowerCase()}`, `${accountData.id}`); } catch (_) {}
         }
       } catch (_) {}
+
+      if (!Number.isFinite(Date.parse(accountCreatedAt))) {
+        setAppointmentsByDate({});
+        return;
+      }
 
       const userName = '';
       let userId = '';
@@ -481,6 +489,7 @@ export default function PatientSchedule() {
           supabase
             .from('appointment_approval_requests')
             .select('*')
+            .gte('created_at', accountCreatedAt)
             .order('created_at', { ascending: false });
 
         const chunks = [];
@@ -535,19 +544,19 @@ export default function PatientSchedule() {
       const apptChunks = [];
       if (userId && isUUID(userId)) {
         const f = await schemaSafeFetch(
-          supabase.from('appointments').select('*').eq('patient_id', userId).order('created_at', { ascending: false }).limit(50),
+          supabase.from('appointments').select('*').eq('patient_id', userId).gte('created_at', accountCreatedAt).order('created_at', { ascending: false }).limit(50),
         );
         if (f?.data?.length) apptChunks.push(f.data);
       }
       {
         const f = await schemaSafeFetch(
-          supabase.from('appointments').select('*').eq('email', email).order('created_at', { ascending: false }).limit(50),
+          supabase.from('appointments').select('*').eq('email', email).gte('created_at', accountCreatedAt).order('created_at', { ascending: false }).limit(50),
         );
         if (f?.data?.length) apptChunks.push(f.data);
       }
       {
         const f = await schemaSafeFetch(
-          supabase.from('appointments').select('*').eq('patient_email', email).order('created_at', { ascending: false }).limit(50),
+          supabase.from('appointments').select('*').eq('patient_email', email).gte('created_at', accountCreatedAt).order('created_at', { ascending: false }).limit(50),
         );
         if (f?.data?.length) apptChunks.push(f.data);
       }
@@ -573,6 +582,7 @@ export default function PatientSchedule() {
               .from('payment_transactions')
               .select('*')
               .eq('patient_email', email)
+              .gte('created_at', accountCreatedAt)
               .order('created_at', { ascending: false })
               .limit(50),
           )).data || [],
@@ -583,6 +593,7 @@ export default function PatientSchedule() {
               .from('payment_transactions')
               .select('*')
               .eq('email', email)
+              .gte('created_at', accountCreatedAt)
               .order('created_at', { ascending: false })
               .limit(50),
           )).data || [],
@@ -594,6 +605,7 @@ export default function PatientSchedule() {
                 .from('payment_transactions')
                 .select('*')
                 .eq('patient_id', userId)
+                .gte('created_at', accountCreatedAt)
                 .order('created_at', { ascending: false })
                 .limit(50),
             )).data || [],
@@ -671,6 +683,7 @@ export default function PatientSchedule() {
             .from('service_appointment')
             .select('*')
             .eq('patient_email', email)
+            .gte('created_at', accountCreatedAt)
             .order('created_at', { ascending: false })
             .limit(50),
         ),
@@ -925,7 +938,8 @@ export default function PatientSchedule() {
         const match = raw.match(/^(\d{4}-\d{2}-\d{2})(?:$|T|\s)/);
         return match ? match[1] : raw;
       };
-      const combinedNormalized = combinedData.map((row) => normalizeRowIfPaid({
+      const accountScopedCombinedData = filterAppointmentsSinceAccountCreation(combinedData, accountCreatedAt);
+      const combinedNormalized = accountScopedCombinedData.map((row) => normalizeRowIfPaid({
         ...row,
         date: normalizeScheduleDate(row?.date),
       }));
@@ -1146,13 +1160,18 @@ export default function PatientSchedule() {
       try {
         const email = activeEmailRef.current || (await AsyncStorage.getItem('userEmail'));
         if (email) {
+          const { data: fallbackAccount } = await supabase
+            .from('accounts')
+            .select('created_at')
+            .eq('email', email)
+            .maybeSingle();
           const localKey = `patientBookedServices:${email}`;
           const raw = await AsyncStorage.getItem(localKey);
           if (raw) {
             const parsed = JSON.parse(raw);
             if (Array.isArray(parsed)) {
               const bookedByDate = {};
-              parsed.slice(0, 100).forEach((b) => {
+              filterAppointmentsSinceAccountCreation(parsed, fallbackAccount?.created_at).slice(0, 100).forEach((b) => {
                 const d = b?.date;
                 if (!d) return;
                 if (!bookedByDate[d]) bookedByDate[d] = [];
