@@ -1,4 +1,4 @@
-import React, { useCallback, useState, useEffect } from 'react';
+﻿import React, { useCallback, useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -186,29 +186,57 @@ export default function NurseProfile() {
     setUpdating(true);
     try {
       const currentEmail = await AsyncStorage.getItem('userEmail');
+      console.log('Attempting password change for:', currentEmail);
+
       if (!currentEmail) {
         Alert.alert('Error', 'User email not found. Please log in again.');
         return;
       }
 
-      const normalizedEmail = currentEmail.trim().toLowerCase();
-      const { data: authData, error: verifyError } = await supabase.auth.signInWithPassword({
-        email: normalizedEmail,
-        password: currentPasswordInput,
-      });
+      // 1. Verify Current Password
+      const { data, error: verifyError } = await supabase
+        .from('accounts')
+        .select('id, password')
+        .eq('email', currentEmail.trim())
+        .single();
 
-      if (verifyError || !authData?.session) {
+      if (verifyError || !data) {
+        console.error('Verification error:', verifyError);
+        Alert.alert('Error', 'Could not verify account.');
+        return;
+      }
+
+      if (data.password !== currentPasswordInput.trim()) {
         setErrors({ ...errors, currentPassword: 'Wrong current password' });
         Alert.alert('Error', 'Current password is incorrect.');
         return;
       }
 
-      const { error: updateError } = await supabase.auth.updateUser({ password: newPassword.trim() });
-      if (updateError) throw updateError;
+      // 2. Update to New Password
+      console.log('Updating password in Supabase for email:', currentEmail.trim());
+      
+      const { data: updatedData, error: updateError } = await supabase
+        .from('accounts')
+        .update({ password: newPassword.trim() })
+        .match({ email: currentEmail.trim() }) // Using match for explicit targeting
+        .select();
+
+      if (updateError) {
+        console.error('Supabase Update Error:', updateError);
+        throw updateError;
+      }
+
+      console.log('Update result:', updatedData);
+
+      if (!updatedData || updatedData.length === 0) {
+        throw new Error('No rows updated. Check if RLS is enabled or if the email exists.');
+      }
+
+      console.log('Password successfully updated in Supabase');
 
       Alert.alert(
         'Password Updated',
-        'Your password has been changed securely. You will be logged out now.',
+        'Your password has been changed in the database. You will be logged out now.',
         [
           { 
             text: 'OK', 
@@ -233,7 +261,6 @@ export default function NurseProfile() {
                   }
                 }
               } catch (_) {}
-              await supabase.auth.signOut().catch(() => {});
               await AsyncStorage.clear();
               navigation.reset({
                 index: 0,

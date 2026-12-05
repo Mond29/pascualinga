@@ -1,4 +1,4 @@
-import {
+﻿import {
   View,
   Text,
   TextInput,
@@ -48,15 +48,12 @@ export default function ChangePassword({ route, navigation }) {
     setLoading(true);
 
     try {
-      const normalizedEmail = `${email || ''}`.trim().toLowerCase();
-      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
-      const authUser = sessionData?.session?.user;
-      if (sessionError || !authUser || authUser.email?.toLowerCase() !== normalizedEmail) {
-        throw new Error('The verified recovery session is missing or expired. Request a new code and verify it in the app.');
-      }
+      const { error } = await supabase
+        .from('accounts')
+        .update({ password: `${password || ''}`.trim() })
+        .eq('email', email.trim().toLowerCase());
 
-      const { error: authUpdateError } = await supabase.auth.updateUser({ password: `${password || ''}`.trim() });
-      if (authUpdateError) throw authUpdateError;
+      if (error) throw error;
 
       Alert.alert(
         'Success', 
@@ -65,7 +62,7 @@ export default function ChangePassword({ route, navigation }) {
       );
     } catch (err) {
       console.error(err);
-      Alert.alert('Error', err?.message || 'Failed to update password. Please try again.');
+      Alert.alert('Error', 'Failed to update password. Please try again.');
     } finally {
       setLoading(false);
     }
