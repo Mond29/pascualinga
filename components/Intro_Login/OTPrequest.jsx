@@ -184,29 +184,9 @@ export default function OTPRequest({ route, navigation }) {
         .eq('email', targetEmail)
         .limit(1);
 
-      if (existing && existing.length > 0) {
-        Alert.alert(
-          'Already Registered',
-          'An account with this email already exists. Please log in.',
-          [{ text: 'OK', onPress: () => navigation.replace('LoginScreen') }]
-        );
-        return;
+      if (!existing || existing.length === 0) {
+        throw new Error('Your account was not found. Please return to registration and submit the form again.');
       }
-
-      const { error } = await supabase
-        .from('accounts')
-        .insert([{
-          name: userData.name.trim(),
-          email: targetEmail,
-          password: userData.password, 
-          address: userData.address.trim(),
-          age: parseInt(userData.age),
-          birthday: userData.birthday,
-          contact_number: userData.contact_number,
-          roles: 'patient'
-        }]);
-
-      if (error) throw error;
 
       try {
         const firstNameRaw = `${userData.firstName || ''}`.trim();
@@ -410,7 +390,7 @@ export default function OTPRequest({ route, navigation }) {
               {isVerifying ? (
                 <ActivityIndicator color="#FFF" />
               ) : (
-                <Text style={styles.buttonText}>{recoveryMode ? 'Verify & Reset' : 'Verify & Register'}</Text>
+                <Text style={styles.buttonText}>{recoveryMode ? 'Verify & Reset' : 'Verify Email'}</Text>
               )}
             </TouchableOpacity>
             

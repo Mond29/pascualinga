@@ -295,6 +295,7 @@ export default function Registration({ navigation }) {
     }
 
     setLoading(true);
+    let accountWasSaved = false;
 
     // Email & Contact Availability Check
     try {
@@ -312,10 +313,40 @@ export default function Registration({ navigation }) {
         return;
       }
 
-      // Proceed with OTP
-      const generatedOTP = Math.floor(100000 + Math.random() * 900000).toString();
+      // Save the account as soon as the user submits the registration form.
+      // OTP remains an email verification step and no longer gates account creation.
+      const email = formData.email.trim().toLowerCase();
       const fullName = `${formData.firstName} ${formData.middleInitial ? formData.middleInitial + '. ' : ''}${formData.lastName}`.trim();
       const fullAddress = `${formData.streetNumber}, ${formData.barangay}, ${formData.city}, ${formData.province} ${formData.zipCode}`.trim();
+      const accountInsert = await supabase.from('accounts').insert([{
+        name: fullName,
+        email,
+        password: formData.password,
+        address: fullAddress,
+        age: parseInt(formData.age),
+        birthday: formData.birthday,
+        contact_number: formData.contact.trim(),
+        roles: 'patient',
+      }]);
+      if (accountInsert.error) throw accountInsert.error;
+      accountWasSaved = true;
+
+      try {
+        const patientResult = await supabase.from('patients').upsert([{
+          email,
+          first_name: formData.firstName.trim() || null,
+          last_name: formData.lastName.trim() || null,
+          date_of_birth: formData.birthday || null,
+          contact_number: formData.contact.trim() || null,
+          gender: formData.gender === 'Female' || formData.gender === 'Male' ? formData.gender : null,
+        }], { onConflict: 'email' });
+        if (patientResult.error) console.warn('Patient profile creation failed after account registration:', patientResult.error.message);
+      } catch (patientErr) {
+        console.warn('Patient profile creation failed after account registration:', patientErr?.message || patientErr);
+      }
+
+      // Proceed with OTP
+      const generatedOTP = Math.floor(100000 + Math.random() * 900000).toString();
 
       const serviceID = 'service_abc123';
       const templateID = 'template_xyz456';
@@ -331,7 +362,7 @@ export default function Registration({ navigation }) {
       const emailResponse = await emailjs.send(serviceID, templateID, templateParams, { publicKey: publicKey });
 
       if (emailResponse.status === 200) {
-        Alert.alert("Verification Sent", "Please check your email for the verification code.");
+        Alert.alert("Account Created", "Your account is already saved. Please check your email for the verification code.");
         navigation.navigate('OTPrequest', {
           userData: {
             ...formData,
@@ -347,7 +378,12 @@ export default function Registration({ navigation }) {
       }
     } catch (err) {
       console.error(err);
-      Alert.alert("Registration Error", "Something went wrong. Please try again later.");
+      Alert.alert(
+        accountWasSaved ? "Account Created" : "Registration Error",
+        accountWasSaved
+          ? "Your account is saved, but we couldn't send the verification email. You can still try logging in."
+          : (err?.message || "We couldn't complete registration. Please try again later.")
+      );
     } finally {
       setLoading(false);
     }
