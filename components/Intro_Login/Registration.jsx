@@ -167,10 +167,8 @@ export default function Registration({ navigation }) {
         {
           const v = `${value || ''}`.trim().toLowerCase();
           const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-          const allowedDomainRegex = /^[^\s@]+@(gmail\.com|yahoo\.com|outlook\.com)$/i;
           if (!v) errorMsg = 'Email is required.';
           else if (!emailRegex.test(v)) errorMsg = 'Please enter a valid email address.';
-          else if (!allowedDomainRegex.test(v)) errorMsg = 'Only @gmail.com, @yahoo.com, or @outlook.com emails are allowed.';
         }
         break;
 
