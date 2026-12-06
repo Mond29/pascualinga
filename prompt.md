@@ -1,1 +1,0 @@
-hello codex upon checking in test flight ios the issue still the same. When i proceed to check out in video consultation the qr wont proceed or the qr wont show but when i check in android apk it works. The qr shows when i proceed to checkout. What can we do to fix this issue in ios testflight.
